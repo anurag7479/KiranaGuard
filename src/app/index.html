@@ -1,0 +1,566 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KiranaGuard — Credit & Supplier Memory</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&family=Hanken+Grotesk:wght@400..700&display=swap" rel="stylesheet" />
+  <style>
+    :root{--night:#04231b;--leaf:#12b07c;--leaf-d:#0a7a57;--haldi:#f2b134;--cream:#f4efe2;--mute:#9db8ad;--line:rgba(255,255,255,.14);--ease:cubic-bezier(.2,.8,.2,1)}
+    html{background:var(--night)}
+    body.kg{font-family:'Hanken Grotesk',system-ui,sans-serif;color:var(--cream)}
+    .kg h1,.kg h2,.kg h3,.kg .text-2xl{font-family:'Bricolage Grotesque','Hanken Grotesk',sans-serif;letter-spacing:-.01em}
+
+    /* ---------- motion backdrop: video + CSS fallback ---------- */
+    .kg-bg{position:fixed;inset:0;z-index:-1;overflow:hidden;background:var(--night);animation:bgIn 1.4s ease both}
+    .kg-video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity 1.6s ease;transform:scale(1.04)}
+    .kg-video.is-ready{opacity:.75}
+    .orb{position:absolute;border-radius:50%;filter:blur(70px);opacity:.55;will-change:transform}
+    .orb.a{width:46vw;height:46vw;left:-12vw;top:-14vw;background:radial-gradient(circle,var(--leaf),transparent 68%);animation:drift 22s ease-in-out infinite alternate}
+    .orb.b{width:38vw;height:38vw;right:-10vw;top:22vh;background:radial-gradient(circle,var(--haldi),transparent 68%);opacity:.32;animation:drift 28s ease-in-out -8s infinite alternate-reverse}
+    .orb.c{width:42vw;height:42vw;left:28vw;bottom:-22vw;background:radial-gradient(circle,#0b8f6a,transparent 68%);animation:drift 26s ease-in-out -14s infinite alternate}
+    .kg-scrim{position:absolute;inset:0;background:radial-gradient(120% 80% at 50% 0%,rgba(4,35,27,.25),rgba(4,35,27,.82) 75%),linear-gradient(180deg,rgba(4,35,27,.35),rgba(4,35,27,.7))}
+    .kg-grain{position:absolute;inset:0;opacity:.07;mix-blend-mode:overlay;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E")}
+    @keyframes drift{to{transform:translate3d(10vw,7vh,0) scale(1.18)}}
+    @keyframes bgIn{from{opacity:0}to{opacity:1}}
+
+    /* ---------- header ---------- */
+    .kg header.bg-white{background:rgba(4,35,27,.55);backdrop-filter:blur(18px) saturate(140%);-webkit-backdrop-filter:blur(18px) saturate(140%);border-color:var(--line);animation:headIn .8s var(--ease) both}
+    .kg header .bg-emerald-700{background:linear-gradient(135deg,#1fd29a,#0a7a57);box-shadow:0 0 0 1px rgba(255,255,255,.25) inset,0 6px 22px rgba(18,176,124,.55);font-family:'Bricolage Grotesque',sans-serif;animation:glow 3.6s ease-in-out infinite}
+    @keyframes headIn{from{opacity:0;transform:translateY(-100%)}to{opacity:1;transform:none}}
+    @keyframes glow{50%{box-shadow:0 0 0 1px rgba(255,255,255,.25) inset,0 6px 34px rgba(242,177,52,.55)}}
+
+    /* ---------- tone remap for the existing utility classes ---------- */
+    .kg .text-stone-500{color:var(--mute)}
+    .kg .text-stone-700,.kg .text-stone-800,.kg .text-stone-900{color:var(--cream)}
+    .kg .border-stone-200,.kg .border-stone-300{border-color:var(--line)}
+    .kg .bg-stone-100,.kg .bg-stone-50{background:rgba(255,255,255,.07)}
+    .kg hr{border-color:var(--line)}
+    .kg .bg-emerald-50{background:rgba(18,176,124,.16);border-color:rgba(95,224,174,.35)}
+    .kg .bg-emerald-50 .text-emerald-900,.kg .bg-emerald-50 .text-emerald-800{color:#a5efd0}
+    .kg .text-emerald-700{color:#5fe0ae}
+    .kg .bg-amber-50{background:rgba(242,177,52,.14);border-color:rgba(242,177,52,.45)}
+    .kg .text-amber-900{color:#ffe2a3}
+    .kg code{color:var(--haldi)}
+
+    /* ---------- glass cards + cursor spotlight ---------- */
+    .kg .bg-white.rounded-xl{
+      --mx:-400px;--my:-400px;
+      background:radial-gradient(260px circle at var(--mx) var(--my),rgba(242,177,52,.16),transparent 65%),rgba(255,255,255,.07);
+      backdrop-filter:blur(22px) saturate(140%);-webkit-backdrop-filter:blur(22px) saturate(140%);
+      border-color:var(--line);box-shadow:0 1px 0 rgba(255,255,255,.12) inset,0 24px 60px -20px rgba(0,0,0,.55);
+      transition:border-color .3s,box-shadow .3s}
+    .kg .bg-white.rounded-xl:hover{border-color:rgba(242,177,52,.38)}
+
+    /* ---------- form controls ---------- */
+    .kg input,.kg textarea,.kg select{background:rgba(2,20,15,.55);color:var(--cream);border-color:var(--line);transition:border-color .2s,box-shadow .2s,background .2s}
+    .kg input::placeholder,.kg textarea::placeholder{color:#7f9a8f}
+    .kg input:focus,.kg textarea:focus,.kg select:focus{outline:none;border-color:var(--haldi);box-shadow:0 0 0 3px rgba(242,177,52,.22);background:rgba(2,20,15,.75)}
+    .kg select option{background:#06281f;color:var(--cream)}
+    .kg #shopIdInput{background:transparent;box-shadow:none}
+
+    /* ---------- buttons: sheen sweep + press ---------- */
+    .kg button{transition:transform .18s var(--ease),box-shadow .25s,background-position .7s var(--ease),border-color .2s,color .2s}
+    .kg button:active{transform:scale(.97)}
+    .kg button.bg-emerald-700{background-image:linear-gradient(110deg,transparent 35%,rgba(255,255,255,.3) 50%,transparent 65%),linear-gradient(135deg,var(--leaf),var(--leaf-d));background-size:250% 100%,100% 100%;background-position:150% 0,0 0;color:#fff;box-shadow:0 8px 24px -8px rgba(18,176,124,.7)}
+    .kg button.bg-emerald-700:hover{background-position:-50% 0,0 0;box-shadow:0 10px 30px -6px rgba(18,176,124,.9)}
+    .kg button.bg-stone-800{background:rgba(255,255,255,.1);border:1px solid var(--line)}
+    .kg button.bg-stone-800:hover{background:rgba(255,255,255,.18)}
+    .kg .tab-btn.bg-white{background:rgba(255,255,255,.07);color:var(--mute);border-color:var(--line);backdrop-filter:blur(10px)}
+    .kg .tab-btn.bg-white:hover{background:rgba(255,255,255,.14);color:var(--cream);transform:translateY(-1px)}
+    .kg .tab-btn.bg-emerald-700{box-shadow:0 0 0 1px rgba(255,255,255,.2) inset,0 8px 28px -6px rgba(18,176,124,.85)}
+
+    /* ---------- one orchestrated entrance; replays on tab switch ---------- */
+    .kg main section:not(.hidden)>*{animation:rise .65s var(--ease) both}
+    .kg main section:not(.hidden)>*:nth-child(2){animation-delay:.1s}
+    .kg #creditResult>div,.kg #supplierResult>div,.kg #memoryItems>div{animation:rise .5s var(--ease) both}
+    .kg #memoryItems>div:nth-child(2){animation-delay:.06s}.kg #memoryItems>div:nth-child(3){animation-delay:.12s}.kg #memoryItems>div:nth-child(4){animation-delay:.18s}
+    @keyframes rise{from{opacity:0;transform:translateY(16px) scale(.985)}to{opacity:1;transform:none}}
+
+    /* ---------- data moments ---------- */
+    .kg .text-2xl.font-bold{background:linear-gradient(90deg,#ffe0a0,var(--haldi));-webkit-background-clip:text;background-clip:text;color:transparent;font-size:2.1rem;line-height:1.1}
+    .kg #memoryBadge.bg-emerald-600{box-shadow:0 0 0 0 rgba(18,176,124,.7);animation:ping 2.2s ease-out infinite}
+    @keyframes ping{to{box-shadow:0 0 0 10px rgba(18,176,124,0)}}
+    .kg #toast{backdrop-filter:blur(14px);border:1px solid var(--line);animation:toastIn .4s cubic-bezier(.2,1.1,.3,1.2) both}
+    @keyframes toastIn{from{opacity:0;transform:translateY(20px) scale(.95)}to{opacity:1;transform:none}}
+    .kg pre{color:#d8e6de}
+
+    @media (prefers-reduced-motion:reduce){
+      .kg-video{display:none}
+      .kg *,.kg-bg *{animation:none!important;transition:none!important}
+    }
+  </style>
+</head>
+<body class="kg min-h-screen">
+  <!-- Motion backdrop: drop your Higgsfield clip at /static/bg/kiranaguard-loop.mp4. CSS orbs show until it loads (or if it is missing). -->
+  <div class="kg-bg" aria-hidden="true">
+    <div class="orb a"></div><div class="orb b"></div><div class="orb c"></div>
+    <video id="bgVideo" class="kg-video" autoplay muted loop playsinline preload="auto">
+      <source src="/static/bg/kiranaguard-loop.mp4" type="video/mp4" />
+    </video>
+    <div class="kg-scrim"></div>
+    <div class="kg-grain"></div>
+  </div>
+
+  <!-- Top Bar -->
+  <header class="bg-white border-b border-stone-200 sticky top-0 z-10">
+    <div class="max-w-5xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-lg bg-emerald-700 text-white flex items-center justify-center font-bold text-lg">K</div>
+        <div>
+          <h1 class="font-bold text-lg leading-tight">KiranaGuard</h1>
+          <p class="text-xs text-stone-500">Counter Credit & Supplier Memory • Powered by Geniffy</p>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-3">
+        <!-- Shop / User Space Switcher -->
+        <div class="flex items-center gap-1.5 bg-stone-100 px-2.5 py-1.5 rounded-lg border border-stone-200">
+          <span class="text-xs text-stone-500">Shop:</span>
+          <input id="shopIdInput" type="text" value="{{ shop_id }}"
+            class="bg-transparent text-xs font-semibold w-28 focus:outline-none" />
+          <button onclick="switchShop()"
+            class="text-xs bg-stone-800 text-white px-2 py-0.5 rounded hover:bg-stone-700">Switch</button>
+        </div>
+
+        <!-- Geniffy Memory ON/OFF Toggle for Demo -->
+        <label class="flex items-center gap-2 cursor-pointer bg-stone-100 px-3 py-1.5 rounded-lg border border-stone-200">
+          <span class="text-xs font-semibold">Geniffy Memory:</span>
+          <input id="memoryToggle" type="checkbox" checked class="sr-only peer" onchange="updateMemoryBadge()" />
+          <span id="memoryBadge"
+            class="text-xs font-bold px-2 py-0.5 rounded bg-emerald-600 text-white">ON</span>
+        </label>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-5xl mx-auto px-4 py-6">
+    {% if not geniffy_configured %}
+    <div class="mb-5 bg-amber-50 border border-amber-300 text-amber-900 px-4 py-3 rounded-lg text-sm">
+      <strong>Setup required:</strong> <code>GENIFFY_API_KEY</code> is not set on the server. Add it to your <code>.env</code> file and restart the server to enable live Geniffy memory.
+    </div>
+    {% endif %}
+
+    <!-- Navigation Tabs -->
+    <div class="flex gap-2 mb-6 border-b border-stone-200 pb-2">
+      <button onclick="showTab('credit')" id="tab-credit"
+        class="tab-btn px-4 py-2 rounded-lg text-sm font-semibold bg-emerald-700 text-white">
+        1. Credit Check (Udhaar)
+      </button>
+      <button onclick="showTab('supplier')" id="tab-supplier"
+        class="tab-btn px-4 py-2 rounded-lg text-sm font-semibold bg-white text-stone-700 border border-stone-200 hover:bg-stone-100">
+        2. Supplier PO Guard
+      </button>
+      <button onclick="showTab('memory'); loadMemoryView();" id="tab-memory"
+        class="tab-btn px-4 py-2 rounded-lg text-sm font-semibold bg-white text-stone-700 border border-stone-200 hover:bg-stone-100">
+        3. What Do You Remember?
+      </button>
+    </div>
+
+    <!-- TAB 1: CREDIT CHECK -->
+    <section id="panel-credit" class="grid md:grid-cols-2 gap-6">
+      <div class="bg-white p-5 rounded-xl border border-stone-200 shadow-sm">
+        <h2 class="font-bold text-base mb-1">Evaluate Customer Credit Request</h2>
+        <p class="text-xs text-stone-500 mb-4">Recalls past repayment & preferences from Geniffy before approving.</p>
+
+        <div class="space-y-3">
+          <div>
+            <label class="block text-xs font-medium text-stone-700 mb-1">Customer Name</label>
+            <input id="creditCustomer" type="text" placeholder="e.g., Ramesh"
+              class="w-full px-3 py-2 border border-stone-300 rounded-lg text-sm" />
+          </div>
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs font-medium text-stone-700 mb-1">Amount (₹)</label>
+              <input id="creditAmount" type="number" value="2500"
+                class="w-full px-3 py-2 border border-stone-300 rounded-lg text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-stone-700 mb-1">Items / Note</label>
+              <input id="creditItems" type="text" placeholder="e.g., 10kg rice, oil"
+                class="w-full px-3 py-2 border border-stone-300 rounded-lg text-sm" />
+            </div>
+          </div>
+          <button onclick="runCreditCheck()"
+            class="w-full bg-emerald-700 text-white font-semibold py-2.5 rounded-lg text-sm hover:bg-emerald-800">
+            Run Credit Check
+          </button>
+        </div>
+
+        <hr class="my-5 border-stone-200" />
+
+        <h3 class="font-bold text-sm mb-1">Record Customer Outcome (Save to Geniffy)</h3>
+        <p class="text-xs text-stone-500 mb-3">Log real repayment outcomes or brand preferences for future counter staff.</p>
+        <div class="space-y-2.5">
+          <input id="creditLogName" type="text" placeholder="Customer name (e.g., Ramesh)"
+            class="w-full px-3 py-2 border border-stone-300 rounded-lg text-sm" />
+          <textarea id="creditLogText" rows="2"
+            placeholder="e.g., Cleared ₹2,000 bill 14 days late. Only buys India Gate Basmati."
+            class="w-full px-3 py-2 border border-stone-300 rounded-lg text-sm"></textarea>
+          <button onclick="logOutcome('credit')"
+            class="w-full bg-stone-800 text-white font-semibold py-2 rounded-lg text-sm hover:bg-stone-700">
+            Save Credit Outcome
+          </button>
+        </div>
+      </div>
+
+      <div id="creditResult" class="bg-white p-5 rounded-xl border border-stone-200 shadow-sm flex flex-col justify-between">
+        <div class="text-sm text-stone-500">
+          Run a credit check to see how Geniffy memory changes the counter decision.
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: SUPPLIER PO GUARD -->
+    <section id="panel-supplier" class="hidden grid md:grid-cols-2 gap-6">
+      <div class="bg-white p-5 rounded-xl border border-stone-200 shadow-sm">
+        <h2 class="font-bold text-base mb-1">Check & Draft Supplier Purchase Order</h2>
+        <p class="text-xs text-stone-500 mb-4">Recalls past short-weights, spoilage, or day-of-week issues before ordering.</p>
+
+        <div class="space-y-3">
+          <div>
+            <label class="block text-xs font-medium text-stone-700 mb-1">Supplier Name</label>
+            <input id="supName" type="text" placeholder="e.g., Gupta Wholesale"
+              class="w-full px-3 py-2 border border-stone-300 rounded-lg text-sm" />
+          </div>
+          <div class="grid grid-cols-3 gap-2">
+            <div class="col-span-2">
+              <label class="block text-xs font-medium text-stone-700 mb-1">Item</label>
+              <input id="supItem" type="text" placeholder="e.g., Basmati Rice 25kg"
+                class="w-full px-3 py-2 border border-stone-300 rounded-lg text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-stone-700 mb-1">Qty</label>
+              <input id="supQty" type="text" value="10 bags"
+                class="w-full px-3 py-2 border border-stone-300 rounded-lg text-sm" />
+            </div>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-stone-700 mb-1">Delivery Day</label>
+            <select id="supDay" class="w-full px-3 py-2 border border-stone-300 rounded-lg text-sm bg-white">
+              <option>Monday</option>
+              <option selected>Tuesday</option>
+              <option>Wednesday</option>
+              <option>Thursday</option>
+              <option>Friday</option>
+              <option>Saturday</option>
+            </select>
+          </div>
+          <button onclick="runSupplierCheck()"
+            class="w-full bg-emerald-700 text-white font-semibold py-2.5 rounded-lg text-sm hover:bg-emerald-800">
+            Check & Draft PO
+          </button>
+        </div>
+
+        <hr class="my-5 border-stone-200" />
+
+        <h3 class="font-bold text-sm mb-1">Record Delivery Outcome (Save to Geniffy)</h3>
+        <div class="space-y-2.5">
+          <input id="supLogName" type="text" placeholder="Supplier name (e.g., Gupta Wholesale)"
+            class="w-full px-3 py-2 border border-stone-300 rounded-lg text-sm" />
+          <textarea id="supLogText" rows="2"
+            placeholder="e.g., Tuesday rice delivery was 2kg short per bag and 1 bag was wet."
+            class="w-full px-3 py-2 border border-stone-300 rounded-lg text-sm"></textarea>
+          <button onclick="logOutcome('supplier')"
+            class="w-full bg-stone-800 text-white font-semibold py-2 rounded-lg text-sm hover:bg-stone-700">
+            Save Delivery Outcome
+          </button>
+        </div>
+      </div>
+
+      <div id="supplierResult" class="bg-white p-5 rounded-xl border border-stone-200 shadow-sm">
+        <div class="text-sm text-stone-500">
+          Draft a PO to check supplier history in Geniffy.
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: WHAT DO YOU REMEMBER? -->
+    <section id="panel-memory" class="hidden space-y-4">
+      <div class="bg-white p-5 rounded-xl border border-stone-200 shadow-sm">
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+          <div>
+            <h2 class="font-bold text-base">What Does KiranaGuard Remember?</h2>
+            <p class="text-xs text-stone-500">Live view of your shop's isolated Geniffy space via <code>context()</code>.</p>
+          </div>
+          <div class="flex gap-2">
+            <button onclick="loadMemoryView()"
+              class="px-3 py-1.5 bg-stone-800 text-white text-xs font-semibold rounded-lg hover:bg-stone-700">
+              Refresh
+            </button>
+            <button onclick="forgetShop()"
+              class="px-3 py-1.5 bg-red-600 text-white text-xs font-semibold rounded-lg hover:bg-red-700">
+              Forget Me (Erase Space)
+            </button>
+          </div>
+        </div>
+
+        <div class="flex gap-2 mb-4">
+          <input id="memoryQuestion" type="text"
+            value="What do you remember about customers, credit history, and suppliers?"
+            class="flex-1 px-3 py-2 border border-stone-300 rounded-lg text-sm" />
+          <button onclick="loadMemoryView()"
+            class="px-4 py-2 bg-emerald-700 text-white text-sm font-semibold rounded-lg hover:bg-emerald-800">
+            Ask
+          </button>
+        </div>
+
+        <div id="memorySummary" class="bg-stone-50 border border-stone-200 rounded-lg p-4 text-sm whitespace-pre-wrap mb-4">
+          Loading...
+        </div>
+
+        <h3 class="font-bold text-sm mb-2">Stored Memory Items (Correctable)</h3>
+        <div id="memoryItems" class="space-y-2"></div>
+      </div>
+    </section>
+
+    <!-- Toast Notification -->
+    <div id="toast" class="fixed bottom-5 right-5 hidden bg-stone-900 text-white text-xs px-4 py-2.5 rounded-lg shadow-lg"></div>
+  </main>
+
+  <script>
+    function showToast(msg, isError = false) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.className = `fixed bottom-5 right-5 text-xs px-4 py-2.5 rounded-lg shadow-lg ${isError ? 'bg-red-700 text-white' : 'bg-stone-900 text-white'}`;
+      setTimeout(() => el.classList.add('hidden'), 3500);
+    }
+
+    function updateMemoryBadge() {
+      const on = document.getElementById('memoryToggle').checked;
+      const badge = document.getElementById('memoryBadge');
+      badge.textContent = on ? 'ON' : 'OFF (DEMO)';
+      badge.className = `text-xs font-bold px-2 py-0.5 rounded ${on ? 'bg-emerald-600 text-white' : 'bg-red-600 text-white'}`;
+    }
+
+    function showTab(tab) {
+      ['credit', 'supplier', 'memory'].forEach(t => {
+        document.getElementById(`panel-${t}`).classList.toggle('hidden', t !== tab);
+        const btn = document.getElementById(`tab-${t}`);
+        if (t === tab) {
+          btn.className = 'tab-btn px-4 py-2 rounded-lg text-sm font-semibold bg-emerald-700 text-white';
+        } else {
+          btn.className = 'tab-btn px-4 py-2 rounded-lg text-sm font-semibold bg-white text-stone-700 border border-stone-200 hover:bg-stone-100';
+        }
+      });
+    }
+
+    async function switchShop() {
+      const shop_id = document.getElementById('shopIdInput').value.trim();
+      const res = await fetch('/api/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ shop_id })
+      });
+      if (!res.ok) {
+        const err = await res.json();
+        return showToast(err.detail || 'Invalid shop ID', true);
+      }
+      showToast(`Switched to shop space: user_${shop_id}`);
+    }
+
+    function badgeClass(badge) {
+      if (badge === 'red') return 'bg-red-100 text-red-800 border-red-300';
+      if (badge === 'green') return 'bg-emerald-100 text-emerald-800 border-emerald-300';
+      if (badge === 'amber') return 'bg-amber-100 text-amber-800 border-amber-300';
+      return 'bg-stone-200 text-stone-800 border-stone-300';
+    }
+
+    async function runCreditCheck() {
+      const payload = {
+        customer_name: document.getElementById('creditCustomer').value.trim(),
+        amount_inr: parseFloat(document.getElementById('creditAmount').value || '0'),
+        items_note: document.getElementById('creditItems').value.trim(),
+        use_memory: document.getElementById('memoryToggle').checked
+      };
+      if (!payload.customer_name || payload.amount_inr <= 0) {
+        return showToast('Enter customer name and valid amount', true);
+      }
+      const res = await fetch('/api/credit/check', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (!res.ok) return showToast(data.detail || 'Error checking credit', true);
+
+      const ev = data.evaluation;
+      document.getElementById('creditResult').innerHTML = `
+        <div class="space-y-4">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-semibold text-stone-500">Shop: ${data.shop_id}</span>
+            <span class="px-2.5 py-1 text-xs font-bold rounded-full border ${badgeClass(ev.badge)}">${ev.decision}</span>
+          </div>
+          <div>
+            <div class="text-xs text-stone-500">Recommended Limit</div>
+            <div class="text-2xl font-bold">₹${Number(ev.recommended_cap_inr).toLocaleString('en-IN')}</div>
+          </div>
+          <div>
+            <div class="text-xs font-semibold text-stone-700 mb-1">Reasoning</div>
+            <ul class="list-disc pl-5 text-sm space-y-1">${ev.reasons.map(r => `<li>${r}</li>`).join('')}</ul>
+          </div>
+          ${ev.preferences.length ? `
+          <div class="bg-emerald-50 border border-emerald-200 rounded-lg p-3">
+            <div class="text-xs font-bold text-emerald-900 mb-1">Remembered Preferences</div>
+            <ul class="list-disc pl-4 text-xs text-emerald-800">${ev.preferences.map(p => `<li>${p}</li>`).join('')}</ul>
+          </div>` : ''}
+          <div>
+            <div class="text-xs font-semibold text-stone-700 mb-1">Geniffy Briefing Recalled</div>
+            <pre class="bg-stone-50 border border-stone-200 rounded-lg p-3 text-xs whitespace-pre-wrap">${data.recalled_memory || 'Skipped (Geniffy Memory is OFF)'}</pre>
+          </div>
+        </div>
+      `;
+    }
+
+    async function runSupplierCheck() {
+      const payload = {
+        supplier_name: document.getElementById('supName').value.trim(),
+        item_name: document.getElementById('supItem').value.trim(),
+        quantity: document.getElementById('supQty').value.trim(),
+        delivery_day: document.getElementById('supDay').value,
+        use_memory: document.getElementById('memoryToggle').checked
+      };
+      if (!payload.supplier_name || !payload.item_name) {
+        return showToast('Enter supplier and item name', true);
+      }
+      const res = await fetch('/api/supplier/check', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (!res.ok) return showToast(data.detail || 'Error checking supplier', true);
+
+      const ev = data.evaluation;
+      document.getElementById('supplierResult').innerHTML = `
+        <div class="space-y-4">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-semibold text-stone-500">Shop: ${data.shop_id}</span>
+            <span class="px-2.5 py-1 text-xs font-bold rounded-full border ${badgeClass(ev.badge)}">${ev.status}</span>
+          </div>
+          <div>
+            <div class="text-xs font-semibold text-stone-700 mb-1">Alerts</div>
+            <ul class="list-disc pl-5 text-sm space-y-1">${ev.alerts.map(a => `<li>${a}</li>`).join('')}</ul>
+          </div>
+          <div>
+            <div class="text-xs font-semibold text-stone-700 mb-1">Action Items</div>
+            <ul class="list-disc pl-5 text-sm space-y-1">${ev.action_items.map(a => `<li>${a}</li>`).join('')}</ul>
+          </div>
+          <div>
+            <div class="text-xs font-semibold text-stone-700 mb-1">Geniffy Briefing Recalled</div>
+            <pre class="bg-stone-50 border border-stone-200 rounded-lg p-3 text-xs whitespace-pre-wrap">${data.recalled_memory || 'Skipped (Geniffy Memory is OFF)'}</pre>
+          </div>
+        </div>
+      `;
+    }
+
+    async function logOutcome(category) {
+      const entity_name = document.getElementById(category === 'credit' ? 'creditLogName' : 'supLogName').value.trim();
+      const outcome_text = document.getElementById(category === 'credit' ? 'creditLogText' : 'supLogText').value.trim();
+      if (!entity_name || !outcome_text) {
+        return showToast('Enter name and outcome note', true);
+      }
+      const res = await fetch('/api/log', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ category, entity_name, outcome_text })
+      });
+      const data = await res.json();
+      if (!res.ok) return showToast(data.detail || 'Failed to save to Geniffy', true);
+      showToast('Saved to Geniffy memory! (Indexing takes a few seconds)');
+      document.getElementById(category === 'credit' ? 'creditLogText' : 'supLogText').value = '';
+    }
+
+    async function loadMemoryView() {
+      const q = document.getElementById('memoryQuestion').value.trim();
+      const summaryEl = document.getElementById('memorySummary');
+      const itemsEl = document.getElementById('memoryItems');
+      summaryEl.textContent = 'Querying Geniffy...';
+      itemsEl.innerHTML = '';
+
+      const res = await fetch(`/api/memory?q=${encodeURIComponent(q)}`);
+      const data = await res.json();
+      if (!res.ok) {
+        summaryEl.textContent = data.detail || 'Error loading memory';
+        return;
+      }
+      summaryEl.textContent = data.context;
+      if (!data.items || data.items.length === 0) {
+        itemsEl.innerHTML = '<div class="text-xs text-stone-500">No individual memory items listed yet.</div>';
+        return;
+      }
+      itemsEl.innerHTML = data.items.map(item => `
+        <div class="flex items-start justify-between gap-3 bg-stone-50 border border-stone-200 rounded-lg p-3">
+          <div class="text-xs text-stone-800 flex-1">${item.text}</div>
+          ${item.id ? `
+          <div class="flex items-center gap-3 shrink-0">
+            <button onclick="promptCorrect(${item.id}, ${JSON.stringify(item.text).replace(/"/g, '&quot;')})"
+              class="text-xs text-emerald-700 font-semibold hover:underline">Correct</button>
+            <button onclick="deleteMemoryItem(${item.id})"
+              class="text-xs text-red-600 font-semibold hover:underline">Delete</button>
+          </div>` : ''}
+        </div>
+      `).join('');
+    }
+
+    async function deleteMemoryItem(id) {
+      if (!confirm('Delete this memory item from Geniffy?')) return;
+      const res = await fetch(`/api/memory/${id}`, { method: 'DELETE' });
+      if (!res.ok) {
+        const err = await res.json();
+        return showToast(err.detail || 'Failed to delete memory', true);
+      }
+      showToast('Memory item deleted.');
+      loadMemoryView();
+    }
+
+    async function promptCorrect(id, oldText) {
+      const newText = prompt('Correct this memory:', oldText);
+      if (!newText || newText.trim() === oldText) return;
+      const res = await fetch('/api/memory/correct', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ memory_id: id, new_text: newText.trim() })
+      });
+      if (!res.ok) {
+        const err = await res.json();
+        return showToast(err.detail || 'Failed to correct memory', true);
+      }
+      showToast('Memory corrected!');
+      loadMemoryView();
+    }
+
+    async function forgetShop() {
+      if (!confirm('Erase ALL Geniffy memories for this shop space?')) return;
+      const res = await fetch('/api/memory/forget', { method: 'POST' });
+      if (!res.ok) {
+        const err = await res.json();
+        return showToast(err.detail || 'Failed to forget space', true);
+      }
+      showToast('Shop memory space erased.');
+      loadMemoryView();
+    }
+  </script>
+
+  <script>
+    // Backdrop video: fade in only once it can play; fall back to the CSS orbs otherwise.
+    (function () {
+      const v = document.getElementById('bgVideo');
+      if (!v) return;
+      v.addEventListener('canplay', () => v.classList.add('is-ready'));
+      v.play && v.play().catch(() => {});
+    })();
+    // Cursor spotlight on glass cards.
+    document.addEventListener('pointermove', (e) => {
+      const c = e.target.closest && e.target.closest('.bg-white.rounded-xl');
+      if (!c) return;
+      const r = c.getBoundingClientRect();
+      c.style.setProperty('--mx', (e.clientX - r.left) + 'px');
+      c.style.setProperty('--my', (e.clientY - r.top) + 'px');
+    });
+  </script>
+</body>
+</html>
