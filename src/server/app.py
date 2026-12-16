@@ -10,11 +10,9 @@ from __future__ import annotations
 import logging
 import os
 import re
-from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Optional
 
-import mysql.connector
 from dotenv import load_dotenv
 from fastapi import Cookie, FastAPI, Header, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
@@ -42,17 +40,9 @@ logger = logging.getLogger("kiranaguard.app")
 
 templates = Jinja2Templates(directory=str(APP_DIR))
 
+auth.init_db()
 
-@asynccontextmanager
-async def lifespan(_app: FastAPI):
-    try:
-        auth.init_db()
-    except Exception as exc:
-        logger.warning("MySQL init_db skipped/failed on startup: %s", exc)
-    yield
-
-
-app = FastAPI(title="KiranaGuard", version="1.2.0", lifespan=lifespan)
+app = FastAPI(title="KiranaGuard", version="1.1.0")
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 app.add_middleware(
     CORSMiddleware,
@@ -355,13 +345,7 @@ async def index(
     authorization: Optional[str] = Header(default=None),
 ):
     token = _extract_token(kg_session, authorization)
-    db_error: Optional[str] = None
-    user = None
-    try:
-        user = auth.get_session_user(token)
-    except (mysql.connector.Error, RuntimeError) as exc:
-        db_error = str(exc)
-
+    user = auth.get_session_user(token)
     port = request.url.port or 8000
     scheme = "https" if _is_https(request) else "http"
     return templates.TemplateResponse(
@@ -371,7 +355,6 @@ async def index(
             "current_user": user,
             "shop_id": user["shop_id"] if user else "",
             "geniffy_configured": memory.is_configured(),
-            "mysql_error": db_error,
             "terms": auth.TERMS_AND_CONDITIONS,
             "lan_urls": auth.get_lan_urls(port=port, scheme=scheme),
             "has_bg_video": (STATIC_DIR / "bg" / "kiranaguard-loop.mp4").exists(),
@@ -405,8 +388,6 @@ async def register(payload: RegisterRequest, request: Request, response: Respons
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    except (mysql.connector.Error, RuntimeError) as exc:
-        raise HTTPException(status_code=503, detail=f"MySQL auth error: {exc}")
 
     client_ip = request.client.host if request.client else ""
     token = auth.create_session(user["id"], payload.device_name, client_ip)
@@ -421,21 +402,12 @@ async def register(payload: RegisterRequest, request: Request, response: Respons
 
 @app.post("/api/auth/login")
 async def login(payload: GmailLoginRequest, request: Request, response: Response):
-    client_ip = request.client.host if request.client else ""
     try:
-        user = auth.authenticate_user(
-            payload.gmail,
-            payload.password,
-            device_info=payload.device_name,
-            ip_address=client_ip,
-        )
-    except PermissionError as exc:
-        raise HTTPException(status_code=403, detail=str(exc))
+        user = auth.authenticate_user(payload.gmail, payload.password)
     except ValueError as exc:
         raise HTTPException(status_code=401, detail=str(exc))
-    except (mysql.connector.Error, RuntimeError) as exc:
-        raise HTTPException(status_code=503, detail=f"MySQL auth error: {exc}")
 
+    client_ip = request.client.host if request.client else ""
     token = auth.create_session(user["id"], payload.device_name, client_ip)
     _set_session_cookie(response, token, request)
     scheme = "https" if _is_https(request) else "http"
@@ -471,12 +443,10 @@ async def get_me(
         raise HTTPException(status_code=401, detail="Not signed in.")
     sessions = auth.list_user_sessions(user["id"], token)
     shop_users = auth.list_shop_users(user["shop_id"]) if user["role"] == "owner" else []
-    login_history = auth.list_login_history(user["shop_id"]) if user["role"] == "owner" else []
     return {
         "user": user,
         "sessions": sessions,
         "shop_users": shop_users,
-        "login_history": login_history,
         "lan_urls": auth.get_lan_urls(
             port=request.url.port or 8000,
             scheme="https" if _is_https(request) else "http",

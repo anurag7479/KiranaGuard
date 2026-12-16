@@ -158,11 +158,6 @@
       <strong>Setup required:</strong> <code>GENIFFY_API_KEY</code> is not set on the server. Add it to your <code>.env</code> file and restart the server to enable live Geniffy memory.
     </div>
     {% endif %}
-    {% if mysql_error %}
-    <div class="mb-5 bg-amber-50 border border-amber-300 text-amber-900 px-4 py-3 rounded-lg text-sm">
-      <strong>MySQL Auth Setup:</strong> {{ mysql_error }} — Run <code>docs/schema_mysql.sql</code> and set <code>MYSQL_PASSWORD</code> in <code>.env</code>.
-    </div>
-    {% endif %}
 
     {% if not current_user %}
     <!-- LOGIN / NEW USER REGISTRATION INTERFACE -->
@@ -502,14 +497,6 @@
             </div>
             <button onclick="openTermsModal()" class="px-3 py-1.5 bg-stone-800 text-white text-xs font-semibold rounded-lg">View Terms</button>
           </div>
-
-          {% if current_user.role == 'owner' %}
-          <hr class="border-stone-200" />
-          <div>
-            <h3 class="font-bold text-sm mb-2">Recent Sign-In Audit (MySQL <code>login_history</code>)</h3>
-            <div id="loginHistoryList" class="space-y-1.5 text-xs max-h-40 overflow-y-auto">Loading...</div>
-          </div>
-          {% endif %}
         </div>
       </div>
     </section>
@@ -671,19 +658,6 @@
           </select>`}
         </div>
       `).join('');
-
-      const histEl = document.getElementById('loginHistoryList');
-      if (histEl) {
-        const hist = data.login_history || [];
-        histEl.innerHTML = hist.length
-          ? hist.map(h => `
-            <div class="flex items-center justify-between bg-stone-50 border border-stone-200 rounded px-2.5 py-1.5">
-              <span><strong>${h.email}</strong> · ${h.device_info || 'Browser'} (${h.ip_address || 'local'})</span>
-              <span class="${h.success ? 'text-emerald-700' : 'text-red-400'} font-bold">${h.success ? 'OK' : 'FAIL'}</span>
-            </div>
-          `).join('')
-          : '<div class="text-stone-500">No sign-in logs yet.</div>';
-      }
     }
 
     async function setGmailPermission(target_gmail, permission_status) {
