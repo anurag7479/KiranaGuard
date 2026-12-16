@@ -26,7 +26,6 @@
 
 | | |
 | --- | --- |
-| Video (3 minutes) | _Add your 3-minute walkthrough video link here_ |
 | Live app (Host PC) | `https://127.0.0.1:8000` |
 | Other devices (LAN / Wi-Fi) | `https://10.140.136.9:8000` *(same Wi-Fi network; printed dynamically on `python run.py` startup)* |
 | Slides (PDF) | [docs/slides.pdf](docs/slides.pdf) |
