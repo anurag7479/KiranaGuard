@@ -173,6 +173,16 @@ def test_https_security_headers_and_secure_cookie(isolated_db):
     assert "; Secure" in reg.headers.get("set-cookie", "")
 
 
+def test_static_files_and_favicon_no_404(isolated_db):
+    client = TestClient(app)
+    home = client.get("/")
+    assert home.status_code == 200
+    assert "/static/bg/kiranaguard-loop.mp4" not in home.text
+
+    assert client.get("/static/favicon.svg").status_code == 200
+    assert client.get("/favicon.ico").status_code == 200
+
+
 def test_credit_fails_without_geniffy_and_caps_with_geniffy():
     off_res = _evaluate_credit_from_memory(
         customer_name="Ramesh",

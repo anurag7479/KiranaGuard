@@ -4,6 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>KiranaGuard — Credit & Supplier Memory</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
+  <link rel="alternate icon" href="/favicon.ico" />
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -98,9 +100,11 @@
   <!-- Motion backdrop: drop your Higgsfield clip at /static/bg/kiranaguard-loop.mp4. CSS orbs show until it loads (or if it is missing). -->
   <div class="kg-bg" aria-hidden="true">
     <div class="orb a"></div><div class="orb b"></div><div class="orb c"></div>
+    {% if has_bg_video %}
     <video id="bgVideo" class="kg-video" autoplay muted loop playsinline preload="auto">
       <source src="/static/bg/kiranaguard-loop.mp4" type="video/mp4" />
     </video>
+    {% endif %}
     <div class="kg-scrim"></div>
     <div class="kg-grain"></div>
   </div>

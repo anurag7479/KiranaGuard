@@ -16,7 +16,8 @@ from typing import Optional
 from dotenv import load_dotenv
 from fastapi import Cookie, FastAPI, Header, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
@@ -24,6 +25,11 @@ from src.memory import memory
 from src.server import auth
 
 BASE_DIR = Path(__file__).resolve().parent
+APP_DIR = BASE_DIR.parent / "app"
+STATIC_DIR = APP_DIR / "static"
+STATIC_DIR.mkdir(parents=True, exist_ok=True)
+(STATIC_DIR / "bg").mkdir(parents=True, exist_ok=True)
+
 load_dotenv(BASE_DIR.parents[1] / ".env")
 
 logging.basicConfig(
@@ -32,11 +38,12 @@ logging.basicConfig(
 )
 logger = logging.getLogger("kiranaguard.app")
 
-templates = Jinja2Templates(directory=str(BASE_DIR.parent / "app"))
+templates = Jinja2Templates(directory=str(APP_DIR))
 
 auth.init_db()
 
 app = FastAPI(title="KiranaGuard", version="1.1.0")
+app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 app.add_middleware(
     CORSMiddleware,
     allow_origin_regex=".*",
@@ -350,8 +357,17 @@ async def index(
             "geniffy_configured": memory.is_configured(),
             "terms": auth.TERMS_AND_CONDITIONS,
             "lan_urls": auth.get_lan_urls(port=port, scheme=scheme),
+            "has_bg_video": (STATIC_DIR / "bg" / "kiranaguard-loop.mp4").exists(),
         },
     )
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+async def favicon():
+    ico_path = STATIC_DIR / "favicon.ico"
+    if ico_path.exists():
+        return FileResponse(str(ico_path), media_type="image/x-icon")
+    return Response(status_code=204)
 
 
 @app.get("/api/terms")

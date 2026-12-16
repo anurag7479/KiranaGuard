@@ -71,20 +71,23 @@ The browser UI ([src/app/index.html](src/app/index.html)) sends counter checks a
 .
 ├── README.md            # this file
 ├── .env.example         # every key the app needs, no values
-├── .gitignore           # includes .env
+├── .gitignore           # ignores .env, data/, certs/
 ├── requirements.txt     # Python dependencies
+├── run.py               # multi-device HTTPS launcher (0.0.0.0:8000)
 ├── docs/
 │   ├── slides.pdf       # the Buildathon presentation template, filled in
 │   └── architecture.png # diagram of how KiranaGuard + Geniffy work
 ├── src/
 │   ├── memory/          # the only code that talks to Geniffy
 │   │   └── memory.py
-│   ├── app/             # counter-ops browser UI
-│   │   └── index.html
-│   └── server/          # FastAPI routes and credit/supplier guard logic
-│       └── app.py
+│   ├── app/             # counter-ops browser UI + static assets
+│   │   ├── index.html
+│   │   └── static/
+│   └── server/          # FastAPI routes, auth, and credit/supplier guard logic
+│       ├── app.py
+│       └── auth.py
 └── tests/
-    └── test_memory.py   # offline unit tests + live Geniffy round-trip test
+    └── test_memory.py   # offline unit/auth tests + live Geniffy round-trip test
 ```
 
 ## Run it locally
@@ -96,10 +99,10 @@ cp .env.example .env    # add your GENIFFY_API_KEY
 python -m venv .venv
 .venv\Scripts\activate  # on macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
-uvicorn src.server.app:app --reload
+python run.py           # starts HTTPS on https://127.0.0.1:8000 and LAN IP
 ```
 
-Open `http://127.0.0.1:8000` in your browser. Never commit `.env` — keep `GENIFFY_API_KEY` in server code only.
+Open `https://127.0.0.1:8000` in your browser (or the printed `LAN URL` on your phone/other device). Never commit `.env` — keep `GENIFFY_API_KEY` in server code only.
 
 To run tests:
 
