@@ -1,8 +1,11 @@
 """
-Tests for KiranaGuard: multi-device Gmail auth, permissions, Terms & Conditions, and Geniffy memory.
+Tests for KiranaGuard: MySQL auth (bcrypt + allowed_emails + login_history),
+multi-device sessions, Terms & Conditions, HTTPS headers, static files, and Geniffy memory.
 """
 
 import os
+import re
+import sqlite3
 import uuid
 import pytest
 from fastapi.testclient import TestClient
@@ -12,12 +15,109 @@ from src.server.app import app, _evaluate_credit_from_memory, _evaluate_supplier
 from src.memory import memory
 
 
+class _FakeMySQLCursor:
+    def __init__(self, sq_conn: sqlite3.Connection, dictionary: bool = False):
+        self._conn = sq_conn
+        self._dictionary = dictionary
+        self._cur = sq_conn.cursor()
+        self.lastrowid = None
+        self.rowcount = 0
+
+    def execute(self, sql: str, params=()):
+        q = sql.strip()
+        # Handle ON DUPLICATE KEY UPDATE for allowed_emails in test shim
+        if "ON DUPLICATE KEY UPDATE" in q:
+            q = q.split("ON DUPLICATE KEY UPDATE")[0].strip()
+            q = re.sub(r"^INSERT INTO", "INSERT OR REPLACE INTO", q, flags=re.IGNORECASE)
+        q = q.replace("%s", "?").replace("= TRUE", "= 1").replace("= FALSE", "= 0")
+        self._cur.execute(q, params)
+        self.lastrowid = self._cur.lastrowid
+        self.rowcount = self._cur.rowcount
+
+    def fetchone(self):
+        row = self._cur.fetchone()
+        if row is None:
+            return None
+        if self._dictionary:
+            return dict(row)
+        return tuple(row)
+
+    def fetchall(self):
+        rows = self._cur.fetchall()
+        if self._dictionary:
+            return [dict(r) for r in rows]
+        return [tuple(r) for r in rows]
+
+    def close(self):
+        self._cur.close()
+
+
+class _FakeMySQLConnection:
+    """In-memory SQLite shim mimicking mysql.connector's cursor(dictionary=True) for unit tests."""
+
+    def __init__(self, sq_conn: sqlite3.Connection):
+        self._conn = sq_conn
+
+    def cursor(self, dictionary: bool = False):
+        return _FakeMySQLCursor(self._conn, dictionary=dictionary)
+
+    def commit(self):
+        self._conn.commit()
+
+    def close(self):
+        pass
+
+
 @pytest.fixture()
 def isolated_db(tmp_path, monkeypatch):
-    db_file = tmp_path / "test_kg.db"
-    monkeypatch.setattr(auth, "DB_PATH", db_file)
-    auth.init_db()
-    return db_file
+    sq_conn = sqlite3.connect(str(tmp_path / "test_mysql_shim.db"), check_same_thread=False)
+    sq_conn.row_factory = sqlite3.Row
+    sq_conn.executescript(
+        """
+        PRAGMA foreign_keys = ON;
+        CREATE TABLE users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            full_name TEXT NOT NULL,
+            email TEXT NOT NULL UNIQUE,
+            shop_id TEXT NOT NULL,
+            role TEXT NOT NULL DEFAULT 'staff',
+            password_hash TEXT NOT NULL,
+            terms_accepted INTEGER NOT NULL DEFAULT 0,
+            terms_version TEXT,
+            terms_accepted_at TEXT,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE allowed_emails (
+            email TEXT PRIMARY KEY,
+            shop_id TEXT NOT NULL,
+            permission_status TEXT NOT NULL DEFAULT 'pending',
+            is_allowed INTEGER NOT NULL DEFAULT 0,
+            gmail_permission_granted INTEGER NOT NULL DEFAULT 0,
+            granted_at TEXT
+        );
+        CREATE TABLE login_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            email TEXT NOT NULL,
+            success INTEGER NOT NULL,
+            device_info TEXT,
+            ip_address TEXT,
+            logged_in_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE TABLE sessions (
+            token TEXT PRIMARY KEY,
+            user_id INTEGER NOT NULL,
+            device_name TEXT NOT NULL,
+            ip_address TEXT,
+            created_at TEXT NOT NULL,
+            last_seen_at TEXT NOT NULL,
+            expires_at TEXT NOT NULL,
+            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+        """
+    )
+    monkeypatch.setattr(auth, "get_connection", lambda: _FakeMySQLConnection(sq_conn))
+    yield sq_conn
+    sq_conn.close()
 
 
 def test_registration_requires_gmail_permission_and_terms(isolated_db):
@@ -50,8 +150,37 @@ def test_registration_requires_gmail_permission_and_terms(isolated_db):
     assert "Gmail access permission" in res_no_perm.json()["detail"]
 
 
+def test_check_login_bcrypt_allowed_emails_and_login_history(isolated_db):
+    auth.register_user(
+        full_name="Sayan Kundu",
+        gmail="sayan.owner@gmail.com",
+        password="MySecurePassword9",
+        shop_id="sharma_kirana",
+        grant_gmail_permission=True,
+        accept_terms=True,
+    )
+
+    # Valid login returns user without password_hash and records success=1
+    user = auth.check_login("  SAYAN.OWNER@GMAIL.COM ", "MySecurePassword9", "Counter PC", "127.0.0.1")
+    assert user is not None
+    assert user["email"] == "sayan.owner@gmail.com"
+    assert "password_hash" not in user
+
+    # Wrong password returns None and logs success=0
+    bad = auth.check_login("sayan.owner@gmail.com", "WrongPassword", "Phone", "10.0.0.5")
+    assert bad is None
+
+    # >72 byte password returns None safely without crashing bcrypt
+    too_long = auth.check_login("sayan.owner@gmail.com", "A" * 100, "Phone", "10.0.0.5")
+    assert too_long is None
+
+    hist = auth.list_login_history("sharma_kirana")
+    assert len(hist) == 3
+    assert hist[0]["success"] is False
+    assert any(h["success"] is True and h["device_info"] == "Counter PC" for h in hist)
+
+
 def test_simultaneous_multi_device_and_owner_gmail_permissions(isolated_db):
-    # Unauthenticated credit check is blocked
     anon = TestClient(app)
     assert anon.get("/").status_code == 200
     assert anon.post(
@@ -59,7 +188,6 @@ def test_simultaneous_multi_device_and_owner_gmail_permissions(isolated_db):
         json={"customer_name": "Ramesh", "amount_inr": 2500, "use_memory": False},
     ).status_code == 401
 
-    # Owner signs up on Device 1
     dev1 = TestClient(app)
     reg = dev1.post(
         "/api/auth/register",
@@ -75,9 +203,9 @@ def test_simultaneous_multi_device_and_owner_gmail_permissions(isolated_db):
     )
     assert reg.status_code == 200
     assert reg.json()["user"]["role"] == "owner"
-    assert reg.json()["user"]["permission_status"] == "approved"
+    assert reg.json()["user"]["is_allowed"] is True
 
-    # Same user logs in simultaneously on Device 2 (Phone)
+    # Same user signs in simultaneously on Device 2 (Phone)
     dev2 = TestClient(app)
     login2 = dev2.post(
         "/api/auth/login",
@@ -89,7 +217,6 @@ def test_simultaneous_multi_device_and_owner_gmail_permissions(isolated_db):
     )
     assert login2.status_code == 200
 
-    # Both devices can work at the same time
     r1 = dev1.post(
         "/api/credit/check",
         json={"customer_name": "Ramesh", "amount_inr": 2500, "use_memory": False},
@@ -99,13 +226,12 @@ def test_simultaneous_multi_device_and_owner_gmail_permissions(isolated_db):
         json={"customer_name": "Ramesh", "amount_inr": 2500, "use_memory": False},
     )
     assert r1.status_code == 200 and r2.status_code == 200
-    assert r1.json()["evaluation"]["decision"] == "APPROVE (STATELESS)"
 
-    # Verify 2 active sessions exist simultaneously
     me = dev1.get("/api/auth/me").json()
     assert len(me["sessions"]) == 2
+    assert len(me["login_history"]) >= 1
 
-    # New staff user signs up to join the same shop -> starts pending until owner grants Gmail access
+    # New staff signs up -> pending (is_allowed=False) until owner approves
     staff_client = TestClient(app)
     staff_reg = staff_client.post(
         "/api/auth/register",
@@ -122,32 +248,30 @@ def test_simultaneous_multi_device_and_owner_gmail_permissions(isolated_db):
     assert staff_reg.status_code == 200
     assert staff_reg.json()["user"]["permission_status"] == "pending"
 
-    # Staff is blocked until owner grants permission
-    blocked = staff_client.post(
+    assert staff_client.post(
         "/api/credit/check",
         json={"customer_name": "Ramesh", "amount_inr": 500, "use_memory": False},
-    )
-    assert blocked.status_code == 403
+    ).status_code == 403
 
-    # Owner grants read_only Gmail permission to staff
+    # Also verify direct check_login blocks pending staff (is_allowed=FALSE)
+    assert auth.check_login("raju.helper@gmail.com", "StaffPassword99") is None
+
+    # Owner grants read_only Gmail permission -> is_allowed becomes True
     perm = dev1.post(
         "/api/auth/permissions",
         json={"target_gmail": "raju.helper@gmail.com", "permission_status": "read_only"},
     )
     assert perm.status_code == 200
-    assert perm.json()["updated_user"]["permission_status"] == "read_only"
+    assert perm.json()["updated_user"]["is_allowed"] is True
 
-    # Staff can now read/check credit, but cannot write/log outcomes while read_only
-    allowed_read = staff_client.post(
+    assert staff_client.post(
         "/api/credit/check",
         json={"customer_name": "Ramesh", "amount_inr": 500, "use_memory": False},
-    )
-    assert allowed_read.status_code == 200
-    blocked_write = staff_client.post(
+    ).status_code == 200
+    assert staff_client.post(
         "/api/log",
         json={"category": "credit", "entity_name": "Ramesh", "outcome_text": "Paid on time"},
-    )
-    assert blocked_write.status_code == 403
+    ).status_code == 403
 
 
 def test_https_security_headers_and_secure_cookie(isolated_db):

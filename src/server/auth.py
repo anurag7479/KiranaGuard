@@ -1,22 +1,26 @@
 """
 auth.py — Multi-device Gmail authentication, permissions, and Terms & Conditions
-for KiranaGuard using local SQLite persistence.
+for KiranaGuard backed by MySQL (kiranaguard_auth) and bcrypt.
 """
 
 from __future__ import annotations
 
-import hashlib
-import hmac
+import logging
 import os
 import re
 import secrets
 import socket
-import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Optional
 
-DB_PATH = Path(os.getenv("KIRANAGUARD_DB_PATH", str(Path(__file__).resolve().parents[2] / "data" / "kiranaguard.db")))
+import bcrypt
+import mysql.connector
+from dotenv import load_dotenv
+
+load_dotenv(Path(__file__).resolve().parents[2] / ".env")
+
+logger = logging.getLogger("kiranaguard.auth")
 
 TERMS_VERSION = "2026.1"
 
@@ -44,8 +48,8 @@ TERMS_AND_CONDITIONS = {
         {
             "heading": "3. Multi-Device & Account Security",
             "body": (
-                "You are responsible for keeping your KiranaGuard password confidential. Active sessions are "
-                "tracked per device and can be viewed or signed out from the Access & Terms panel at any time."
+                "You are responsible for keeping your KiranaGuard password confidential. Active sessions and "
+                "sign-in history are logged per device and can be viewed or signed out from Access & Terms."
             ),
         },
         {
@@ -69,71 +73,128 @@ TERMS_AND_CONDITIONS = {
 GMAIL_RE = re.compile(r"^[a-zA-Z0-9._%+-]+@gmail\.com$", re.IGNORECASE)
 SHOP_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{2,40}$")
 
+_SCHEMA_STATEMENTS = [
+    """
+    CREATE TABLE IF NOT EXISTS users (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      full_name VARCHAR(80) NOT NULL,
+      email VARCHAR(120) NOT NULL UNIQUE,
+      shop_id VARCHAR(40) NOT NULL,
+      role ENUM('owner', 'staff') NOT NULL DEFAULT 'staff',
+      password_hash VARCHAR(255) NOT NULL,
+      terms_accepted TINYINT(1) NOT NULL DEFAULT 0,
+      terms_version VARCHAR(20) NULL,
+      terms_accepted_at DATETIME NULL,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_users_shop_id (shop_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS allowed_emails (
+      email VARCHAR(120) PRIMARY KEY,
+      shop_id VARCHAR(40) NOT NULL,
+      permission_status ENUM('approved', 'read_only', 'pending', 'revoked') NOT NULL DEFAULT 'pending',
+      is_allowed BOOLEAN NOT NULL DEFAULT FALSE,
+      gmail_permission_granted TINYINT(1) NOT NULL DEFAULT 0,
+      granted_at DATETIME NULL,
+      INDEX idx_allowed_shop (shop_id, permission_status)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS login_history (
+      id BIGINT AUTO_INCREMENT PRIMARY KEY,
+      email VARCHAR(120) NOT NULL,
+      success TINYINT(1) NOT NULL,
+      device_info VARCHAR(255) NULL,
+      ip_address VARCHAR(45) NULL,
+      logged_in_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_login_email_time (email, logged_in_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS sessions (
+      token VARCHAR(128) PRIMARY KEY,
+      user_id INT NOT NULL,
+      device_name VARCHAR(80) NOT NULL,
+      ip_address VARCHAR(45) NULL,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      last_seen_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      expires_at DATETIME NOT NULL,
+      INDEX idx_sessions_user_id (user_id),
+      CONSTRAINT fk_sessions_user
+        FOREIGN KEY (user_id) REFERENCES users(id)
+        ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
+]
+
 
 def _utc_now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
-def _utc_iso(dt: Optional[datetime] = None) -> str:
-    return (dt or _utc_now()).isoformat()
-
-
-def _connect() -> sqlite3.Connection:
-    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(DB_PATH), check_same_thread=False)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON;")
-    return conn
+def get_connection():
+    password = os.getenv("MYSQL_PASSWORD")
+    if password is None:
+        raise RuntimeError(
+            "MYSQL_PASSWORD is not set. Add MYSQL_PASSWORD to your .env file."
+        )
+    return mysql.connector.connect(
+        host=os.getenv("MYSQL_HOST", "127.0.0.1"),
+        port=int(os.getenv("MYSQL_PORT", "3306")),
+        user=os.getenv("MYSQL_USER", "kirana_app"),
+        password=password,
+        database=os.getenv("MYSQL_DATABASE", "kiranaguard_auth"),
+    )
 
 
 def init_db() -> None:
-    with _connect() as conn:
-        conn.executescript(
-            """
-            CREATE TABLE IF NOT EXISTS users (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                full_name TEXT NOT NULL,
-                gmail TEXT NOT NULL UNIQUE,
-                password_hash TEXT NOT NULL,
-                shop_id TEXT NOT NULL,
-                role TEXT NOT NULL DEFAULT 'staff',
-                permission_status TEXT NOT NULL DEFAULT 'pending',
-                gmail_permission_granted INTEGER NOT NULL DEFAULT 0,
-                gmail_permission_at TEXT,
-                terms_accepted INTEGER NOT NULL DEFAULT 0,
-                terms_version TEXT,
-                terms_accepted_at TEXT,
-                created_at TEXT NOT NULL
-            );
+    """Create the kiranaguard_auth database and tables if they do not exist."""
+    password = os.getenv("MYSQL_PASSWORD")
+    if password is None:
+        raise RuntimeError("MYSQL_PASSWORD is not set.")
+    db_name = os.getenv("MYSQL_DATABASE", "kiranaguard_auth")
+    if not re.fullmatch(r"[a-zA-Z0-9_]+", db_name):
+        raise ValueError("Invalid MYSQL_DATABASE name.")
 
-            CREATE TABLE IF NOT EXISTS sessions (
-                token TEXT PRIMARY KEY,
-                user_id INTEGER NOT NULL,
-                device_name TEXT NOT NULL,
-                ip_address TEXT,
-                created_at TEXT NOT NULL,
-                last_seen_at TEXT NOT NULL,
-                expires_at TEXT NOT NULL,
-                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-            );
-            """
-        )
-
-
-def hash_password(password: str, salt: Optional[bytes] = None) -> str:
-    salt_bytes = salt or os.urandom(16)
-    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt_bytes, 120_000)
-    return f"{salt_bytes.hex()}:{digest.hex()}"
-
-
-def verify_password(password: str, stored_hash: str) -> bool:
+    conn = mysql.connector.connect(
+        host=os.getenv("MYSQL_HOST", "127.0.0.1"),
+        port=int(os.getenv("MYSQL_PORT", "3306")),
+        user=os.getenv("MYSQL_USER", "kirana_app"),
+        password=password,
+    )
     try:
-        salt_hex, digest_hex = stored_hash.split(":", 1)
-        expected = hashlib.pbkdf2_hmac(
-            "sha256", password.encode("utf-8"), bytes.fromhex(salt_hex), 120_000
-        ).hex()
-        return hmac.compare_digest(expected, digest_hex)
-    except Exception:
+        cur = conn.cursor()
+        try:
+            cur.execute(
+                f"CREATE DATABASE IF NOT EXISTS `{db_name}` "
+                "CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+            )
+            cur.execute(f"USE `{db_name}`")
+            for stmt in _SCHEMA_STATEMENTS:
+                cur.execute(stmt)
+            conn.commit()
+        finally:
+            cur.close()
+    finally:
+        conn.close()
+
+
+def hash_password(password: str) -> str:
+    pw_bytes = password.encode("utf-8")
+    if len(pw_bytes) > 72:
+        raise ValueError("Password must be 72 bytes or fewer for bcrypt.")
+    return bcrypt.hashpw(pw_bytes, bcrypt.gensalt()).decode("utf-8")
+
+
+def _verify_bcrypt(password: str, stored_hash: Any) -> bool:
+    try:
+        pw_bytes = password.encode("utf-8")
+        if len(pw_bytes) > 72:
+            return False
+        hash_bytes = stored_hash if isinstance(stored_hash, (bytes, bytearray)) else str(stored_hash).encode("utf-8")
+        return bcrypt.checkpw(pw_bytes, hash_bytes)
+    except ValueError:
         return False
 
 
@@ -144,15 +205,49 @@ def validate_gmail(gmail: str) -> str:
     return clean
 
 
-def _derive_shop_id(gmail: str, requested_shop_id: Optional[str]) -> str:
+def _derive_shop_id(email: str, requested_shop_id: Optional[str]) -> str:
     if requested_shop_id and requested_shop_id.strip():
         clean_shop = requested_shop_id.strip().lower()
         if not SHOP_ID_RE.fullmatch(clean_shop):
             raise ValueError("Shop ID must be 2–40 characters (letters, numbers, _ or -).")
         return clean_shop
-    local_part = gmail.split("@", 1)[0]
+    local_part = email.split("@", 1)[0]
     slug = re.sub(r"[^a-z0-9_-]+", "_", local_part.lower()).strip("_-")
     return (slug[:28] or "kirana_shop") + "_shop"
+
+
+def check_login(email, password, device_info=None, ip_address=None):
+    """Return the user's details if sign-in is valid, otherwise None."""
+    email = email.strip().lower()
+    conn = get_connection()
+    try:
+        cur = conn.cursor(dictionary=True)
+        try:
+            cur.execute(
+                """SELECT u.id, u.full_name, u.email, u.shop_id, u.role,
+                          u.password_hash, u.terms_accepted, u.terms_version,
+                          a.permission_status, a.is_allowed, a.gmail_permission_granted
+                   FROM users u
+                   JOIN allowed_emails a ON a.email = u.email
+                   WHERE u.email = %s AND a.is_allowed = TRUE""",
+                (email,),
+            )
+            user = cur.fetchone()
+            ok = bool(user) and _verify_bcrypt(password, user["password_hash"])
+            cur.execute(
+                """INSERT INTO login_history (email, success, device_info, ip_address)
+                   VALUES (%s, %s, %s, %s)""",
+                (email, 1 if ok else 0, (device_info or "")[:255], ip_address),
+            )
+            conn.commit()
+            if not ok:
+                return None
+            del user["password_hash"]
+            return _normalize_user_row(user)
+        finally:
+            cur.close()
+    finally:
+        conn.close()
 
 
 def register_user(
@@ -163,8 +258,7 @@ def register_user(
     grant_gmail_permission: bool,
     accept_terms: bool,
 ) -> dict[str, Any]:
-    init_db()
-    clean_gmail = validate_gmail(gmail)
+    clean_email = validate_gmail(gmail)
     if len(password) < 8:
         raise ValueError("Password must be at least 8 characters long.")
     if not grant_gmail_permission:
@@ -172,163 +266,302 @@ def register_user(
     if not accept_terms:
         raise ValueError("You must accept the Terms & Conditions to register.")
 
-    target_shop = _derive_shop_id(clean_gmail, shop_id)
-    now = _utc_iso()
+    target_shop = _derive_shop_id(clean_email, shop_id)
+    now = _utc_now()
     pw_hash = hash_password(password)
 
-    with _connect() as conn:
-        existing = conn.execute("SELECT id FROM users WHERE gmail = ?", (clean_gmail,)).fetchone()
-        if existing:
-            raise ValueError("An account with this Gmail already exists. Please sign in.")
+    conn = get_connection()
+    try:
+        cur = conn.cursor(dictionary=True)
+        try:
+            cur.execute("SELECT id FROM users WHERE email = %s", (clean_email,))
+            if cur.fetchone():
+                raise ValueError("An account with this Gmail already exists. Please sign in.")
 
-        shop_owner = conn.execute(
-            "SELECT id FROM users WHERE shop_id = ? AND role = 'owner' LIMIT 1",
-            (target_shop,),
-        ).fetchone()
+            cur.execute(
+                "SELECT id FROM users WHERE shop_id = %s AND role = 'owner' LIMIT 1",
+                (target_shop,),
+            )
+            shop_owner = cur.fetchone()
 
-        # First user on a shop becomes the approved Owner; subsequent new users join as pending staff
-        # until the shop owner grants Gmail access permission (or sets them approved/read_only).
-        if shop_owner is None:
-            role = "owner"
-            permission_status = "approved"
-        else:
-            role = "staff"
-            permission_status = "pending"
+            if shop_owner is None:
+                role = "owner"
+                permission_status = "approved"
+                is_allowed = True
+            else:
+                role = "staff"
+                permission_status = "pending"
+                is_allowed = False
 
-        cur = conn.execute(
-            """
-            INSERT INTO users (
-                full_name, gmail, password_hash, shop_id, role, permission_status,
-                gmail_permission_granted, gmail_permission_at,
-                terms_accepted, terms_version, terms_accepted_at, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, 1, ?, ?, ?)
-            """,
-            (
-                full_name.strip(),
-                clean_gmail,
-                pw_hash,
-                target_shop,
-                role,
-                permission_status,
-                now,
-                TERMS_VERSION,
-                now,
-                now,
-            ),
-        )
-        user_id = cur.lastrowid
-        row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
-    return _public_user(row)
+            cur.execute(
+                """
+                INSERT INTO users (
+                    full_name, email, shop_id, role, password_hash,
+                    terms_accepted, terms_version, terms_accepted_at, created_at
+                ) VALUES (%s, %s, %s, %s, %s, 1, %s, %s, %s)
+                """,
+                (
+                    full_name.strip(),
+                    clean_email,
+                    target_shop,
+                    role,
+                    pw_hash,
+                    TERMS_VERSION,
+                    now,
+                    now,
+                ),
+            )
+            user_id = cur.lastrowid
+
+            cur.execute(
+                """
+                INSERT INTO allowed_emails (
+                    email, shop_id, permission_status, is_allowed, gmail_permission_granted, granted_at
+                ) VALUES (%s, %s, %s, %s, 1, %s)
+                ON DUPLICATE KEY UPDATE
+                    shop_id = VALUES(shop_id),
+                    permission_status = VALUES(permission_status),
+                    is_allowed = VALUES(is_allowed),
+                    gmail_permission_granted = VALUES(gmail_permission_granted),
+                    granted_at = VALUES(granted_at)
+                """,
+                (clean_email, target_shop, permission_status, 1 if is_allowed else 0, now),
+            )
+            conn.commit()
+
+            cur.execute(
+                """SELECT u.id, u.full_name, u.email, u.shop_id, u.role,
+                          u.terms_accepted, u.terms_version, u.created_at,
+                          a.permission_status, a.is_allowed, a.gmail_permission_granted
+                   FROM users u
+                   JOIN allowed_emails a ON a.email = u.email
+                   WHERE u.id = %s""",
+                (user_id,),
+            )
+            row = cur.fetchone()
+            return _normalize_user_row(row)
+        finally:
+            cur.close()
+    finally:
+        conn.close()
 
 
-def authenticate_user(gmail: str, password: str) -> dict[str, Any]:
-    init_db()
-    clean_gmail = validate_gmail(gmail)
-    with _connect() as conn:
-        row = conn.execute("SELECT * FROM users WHERE gmail = ?", (clean_gmail,)).fetchone()
-    if row is None or not verify_password(password, row["password_hash"]):
+def authenticate_user(
+    gmail: str,
+    password: str,
+    device_info: Optional[str] = None,
+    ip_address: Optional[str] = None,
+) -> dict[str, Any]:
+    clean_email = validate_gmail(gmail)
+    user = check_login(clean_email, password, device_info=device_info, ip_address=ip_address)
+    if user is None:
+        # Distinguish pending/revoked Gmail access from bad credentials
+        conn = get_connection()
+        try:
+            cur = conn.cursor(dictionary=True)
+            try:
+                cur.execute(
+                    """SELECT u.password_hash, a.permission_status, a.is_allowed
+                       FROM users u
+                       JOIN allowed_emails a ON a.email = u.email
+                       WHERE u.email = %s""",
+                    (clean_email,),
+                )
+                row = cur.fetchone()
+                if row and _verify_bcrypt(password, row["password_hash"]) and not row["is_allowed"]:
+                    raise PermissionError(
+                        f"Gmail access for {clean_email} is '{row['permission_status']}' — ask the shop owner to allow it."
+                    )
+            finally:
+                cur.close()
+        finally:
+            conn.close()
         raise ValueError("Invalid Gmail or password.")
-    if not row["terms_accepted"] or not row["gmail_permission_granted"]:
-        raise ValueError("Account requires Gmail permission and Terms acceptance.")
-    return _public_user(row)
+    return user
 
 
 def create_session(user_id: int, device_name: str, ip_address: Optional[str]) -> str:
-    init_db()
     token = secrets.token_urlsafe(32)
     now = _utc_now()
     expires = now + timedelta(days=30)
     clean_device = (device_name or "Browser Device").strip()[:80]
-    with _connect() as conn:
-        conn.execute(
-            """
-            INSERT INTO sessions (token, user_id, device_name, ip_address, created_at, last_seen_at, expires_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-            """,
-            (token, user_id, clean_device, ip_address or "", _utc_iso(now), _utc_iso(now), _utc_iso(expires)),
-        )
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        try:
+            cur.execute(
+                """
+                INSERT INTO sessions (token, user_id, device_name, ip_address, created_at, last_seen_at, expires_at)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                """,
+                (token, user_id, clean_device, ip_address or "", now, now, expires),
+            )
+            conn.commit()
+        finally:
+            cur.close()
+    finally:
+        conn.close()
     return token
 
 
 def get_session_user(token: Optional[str]) -> Optional[dict[str, Any]]:
     if not token:
         return None
-    init_db()
-    now_iso = _utc_iso()
-    with _connect() as conn:
-        row = conn.execute(
-            """
-            SELECT u.*, s.token AS session_token, s.expires_at AS session_expires_at
-            FROM sessions s
-            JOIN users u ON u.id = s.user_id
-            WHERE s.token = ?
-            """,
-            (token,),
-        ).fetchone()
-        if row is None:
-            return None
-        if row["session_expires_at"] < now_iso:
-            conn.execute("DELETE FROM sessions WHERE token = ?", (token,))
-            return None
-        conn.execute("UPDATE sessions SET last_seen_at = ? WHERE token = ?", (now_iso, token))
-    return _public_user(row)
+    now = _utc_now()
+    conn = get_connection()
+    try:
+        cur = conn.cursor(dictionary=True)
+        try:
+            cur.execute(
+                """
+                SELECT u.id, u.full_name, u.email, u.shop_id, u.role,
+                       u.terms_accepted, u.terms_version, u.created_at,
+                       a.permission_status, a.is_allowed, a.gmail_permission_granted,
+                       s.expires_at AS session_expires_at
+                FROM sessions s
+                JOIN users u ON u.id = s.user_id
+                JOIN allowed_emails a ON a.email = u.email
+                WHERE s.token = %s
+                """,
+                (token,),
+            )
+            row = cur.fetchone()
+            if row is None:
+                return None
+            exp = row["session_expires_at"]
+            if isinstance(exp, str):
+                exp = datetime.fromisoformat(exp)
+            if exp < now:
+                cur.execute("DELETE FROM sessions WHERE token = %s", (token,))
+                conn.commit()
+                return None
+            cur.execute("UPDATE sessions SET last_seen_at = %s WHERE token = %s", (now, token))
+            conn.commit()
+            return _normalize_user_row(row)
+        finally:
+            cur.close()
+    finally:
+        conn.close()
 
 
 def revoke_session(token: str) -> None:
-    init_db()
-    with _connect() as conn:
-        conn.execute("DELETE FROM sessions WHERE token = ?", (token,))
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        try:
+            cur.execute("DELETE FROM sessions WHERE token = %s", (token,))
+            conn.commit()
+        finally:
+            cur.close()
+    finally:
+        conn.close()
 
 
 def revoke_user_session_by_prefix(user_id: int, token_prefix: str) -> bool:
-    init_db()
-    with _connect() as conn:
-        cur = conn.execute(
-            "DELETE FROM sessions WHERE user_id = ? AND token LIKE ?",
-            (user_id, f"{token_prefix}%"),
-        )
-        return cur.rowcount > 0
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        try:
+            cur.execute(
+                "DELETE FROM sessions WHERE user_id = %s AND token LIKE %s",
+                (user_id, f"{token_prefix}%"),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+        finally:
+            cur.close()
+    finally:
+        conn.close()
 
 
 def list_user_sessions(user_id: int, current_token: Optional[str]) -> list[dict[str, Any]]:
-    init_db()
-    with _connect() as conn:
-        rows = conn.execute(
-            """
-            SELECT token, device_name, ip_address, created_at, last_seen_at
-            FROM sessions
-            WHERE user_id = ?
-            ORDER BY last_seen_at DESC
-            """,
-            (user_id,),
-        ).fetchall()
-    return [
-        {
-            "token_prefix": r["token"][:10],
-            "device_name": r["device_name"],
-            "ip_address": r["ip_address"] or "local",
-            "created_at": r["created_at"],
-            "last_seen_at": r["last_seen_at"],
-            "is_current": r["token"] == current_token,
-        }
-        for r in rows
-    ]
+    conn = get_connection()
+    try:
+        cur = conn.cursor(dictionary=True)
+        try:
+            cur.execute(
+                """
+                SELECT token, device_name, ip_address, created_at, last_seen_at
+                FROM sessions
+                WHERE user_id = %s
+                ORDER BY last_seen_at DESC
+                """,
+                (user_id,),
+            )
+            rows = cur.fetchall()
+            return [
+                {
+                    "token_prefix": r["token"][:10],
+                    "device_name": r["device_name"],
+                    "ip_address": r["ip_address"] or "local",
+                    "created_at": str(r["created_at"]),
+                    "last_seen_at": str(r["last_seen_at"]),
+                    "is_current": r["token"] == current_token,
+                }
+                for r in rows
+            ]
+        finally:
+            cur.close()
+    finally:
+        conn.close()
+
+
+def list_login_history(shop_id: str, limit: int = 20) -> list[dict[str, Any]]:
+    conn = get_connection()
+    try:
+        cur = conn.cursor(dictionary=True)
+        try:
+            cur.execute(
+                """
+                SELECT lh.id, lh.email, lh.success, lh.device_info, lh.ip_address, lh.logged_in_at
+                FROM login_history lh
+                JOIN users u ON u.email = lh.email
+                WHERE u.shop_id = %s
+                ORDER BY lh.logged_in_at DESC
+                LIMIT %s
+                """,
+                (shop_id, limit),
+            )
+            rows = cur.fetchall()
+            return [
+                {
+                    "id": r["id"],
+                    "email": r["email"],
+                    "success": bool(r["success"]),
+                    "device_info": r["device_info"] or "",
+                    "ip_address": r["ip_address"] or "",
+                    "logged_in_at": str(r["logged_in_at"]),
+                }
+                for r in rows
+            ]
+        finally:
+            cur.close()
+    finally:
+        conn.close()
 
 
 def list_shop_users(shop_id: str) -> list[dict[str, Any]]:
-    init_db()
-    with _connect() as conn:
-        rows = conn.execute(
-            """
-            SELECT id, full_name, gmail, shop_id, role, permission_status,
-                   gmail_permission_granted, terms_accepted, terms_version, created_at
-            FROM users
-            WHERE shop_id = ?
-            ORDER BY CASE WHEN role = 'owner' THEN 0 ELSE 1 END, created_at ASC
-            """,
-            (shop_id,),
-        ).fetchall()
-    return [_public_user(r) for r in rows]
+    conn = get_connection()
+    try:
+        cur = conn.cursor(dictionary=True)
+        try:
+            cur.execute(
+                """
+                SELECT u.id, u.full_name, u.email, u.shop_id, u.role,
+                       u.terms_accepted, u.terms_version, u.created_at,
+                       a.permission_status, a.is_allowed, a.gmail_permission_granted
+                FROM users u
+                JOIN allowed_emails a ON a.email = u.email
+                WHERE u.shop_id = %s
+                ORDER BY CASE WHEN u.role = 'owner' THEN 0 ELSE 1 END, u.created_at ASC
+                """,
+                (shop_id,),
+            )
+            return [_normalize_user_row(r) for r in cur.fetchall()]
+        finally:
+            cur.close()
+    finally:
+        conn.close()
 
 
 def set_gmail_permission(owner_user: dict[str, Any], target_gmail: str, permission_status: str) -> dict[str, Any]:
@@ -337,23 +570,54 @@ def set_gmail_permission(owner_user: dict[str, Any], target_gmail: str, permissi
     if permission_status not in ("approved", "read_only", "pending", "revoked"):
         raise ValueError("Invalid permission status.")
 
-    clean_gmail = validate_gmail(target_gmail)
-    with _connect() as conn:
-        row = conn.execute(
-            "SELECT * FROM users WHERE gmail = ? AND shop_id = ?",
-            (clean_gmail, owner_user["shop_id"]),
-        ).fetchone()
-        if row is None:
-            raise ValueError(f"No user with Gmail {clean_gmail} found for shop {owner_user['shop_id']}.")
-        if row["role"] == "owner" and permission_status != "approved":
-            raise ValueError("Shop owner cannot revoke their own owner access.")
+    clean_email = validate_gmail(target_gmail)
+    is_allowed = permission_status in ("approved", "read_only")
 
-        conn.execute(
-            "UPDATE users SET permission_status = ? WHERE id = ?",
-            (permission_status, row["id"]),
-        )
-        updated = conn.execute("SELECT * FROM users WHERE id = ?", (row["id"],)).fetchone()
-    return _public_user(updated)
+    conn = get_connection()
+    try:
+        cur = conn.cursor(dictionary=True)
+        try:
+            cur.execute(
+                """
+                SELECT u.id, u.role, a.email
+                FROM users u
+                JOIN allowed_emails a ON a.email = u.email
+                WHERE u.email = %s AND u.shop_id = %s
+                """,
+                (clean_email, owner_user["shop_id"]),
+            )
+            row = cur.fetchone()
+            if row is None:
+                raise ValueError(f"No user with Gmail {clean_email} found for shop {owner_user['shop_id']}.")
+            if row["role"] == "owner" and not is_allowed:
+                raise ValueError("Shop owner cannot revoke their own owner access.")
+
+            cur.execute(
+                """
+                UPDATE allowed_emails
+                SET permission_status = %s, is_allowed = %s
+                WHERE email = %s
+                """,
+                (permission_status, 1 if is_allowed else 0, clean_email),
+            )
+            conn.commit()
+
+            cur.execute(
+                """
+                SELECT u.id, u.full_name, u.email, u.shop_id, u.role,
+                       u.terms_accepted, u.terms_version, u.created_at,
+                       a.permission_status, a.is_allowed, a.gmail_permission_granted
+                FROM users u
+                JOIN allowed_emails a ON a.email = u.email
+                WHERE u.id = %s
+                """,
+                (row["id"],),
+            )
+            return _normalize_user_row(cur.fetchone())
+        finally:
+            cur.close()
+    finally:
+        conn.close()
 
 
 def get_lan_ips() -> list[str]:
@@ -378,16 +642,19 @@ def get_lan_urls(port: int = 8000, scheme: str = "http") -> list[str]:
     return [f"{scheme}://{ip}:{port}" for ip in ips]
 
 
-def _public_user(row: sqlite3.Row) -> dict[str, Any]:
+def _normalize_user_row(row: dict[str, Any]) -> dict[str, Any]:
+    email = row["email"]
     return {
         "id": row["id"],
         "full_name": row["full_name"],
-        "gmail": row["gmail"],
+        "email": email,
+        "gmail": email,  # alias for UI compatibility
         "shop_id": row["shop_id"],
         "role": row["role"],
-        "permission_status": row["permission_status"],
-        "gmail_permission_granted": bool(row["gmail_permission_granted"]),
-        "terms_accepted": bool(row["terms_accepted"]),
-        "terms_version": row["terms_version"],
-        "created_at": row["created_at"],
+        "permission_status": row.get("permission_status", "approved"),
+        "is_allowed": bool(row.get("is_allowed", True)),
+        "gmail_permission_granted": bool(row.get("gmail_permission_granted", True)),
+        "terms_accepted": bool(row.get("terms_accepted", True)),
+        "terms_version": row.get("terms_version"),
+        "created_at": str(row.get("created_at", "")),
     }
