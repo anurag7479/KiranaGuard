@@ -345,6 +345,83 @@ def test_supplier_warns_with_geniffy_memory():
     assert any("Tuesday" in a for a in on_res["alerts"])
 
 
+def test_shop_keywords_and_adaptive_board(isolated_db):
+    from src.server import shop_profiles
+
+    samples = [
+        ("sharma_tailor", "tailor_boutique", "tailor"),
+        ("city_grocery", "grocery", "grocery"),
+        ("raju_grocerry", "grocery", "grocerry"),
+        ("modern_paint", "paint", "paint"),
+        ("metro_departmentstore", "grocery", "departmentstore"),
+        ("royal_jwellery", "jewellery", "jwellery"),
+        ("sen_jeweler", "jewellery", "jeweler"),
+        ("aroma_cafe", "cafe_confectionery", "cafe"),
+        ("sweet_confectionery", "cafe_confectionery", "confectionery"),
+        ("priya_dress", "tailor_boutique", "dress"),
+        ("oak_furniture", "furniture_bedding", "furniture"),
+        ("corner_kiosk", "grocery", "kiosk"),
+        ("cozy_bedding", "furniture_bedding", "bedding"),
+        ("panipat_beddinghouse", "furniture_bedding", "beddinghouse"),
+        ("campus_stationery", "books_print_cyber", "stationery"),
+        ("fresh_supermarket", "grocery", "supermarket"),
+        ("zara_brand", "brand_store", "brand"),
+        ("mega_wholesaler", "wholesaler", "wholesaler"),
+        ("green_vegetable", "grocery", "vegetable"),
+        ("oxford_bookshop", "books_print_cyber", "bookshop"),
+        ("kalyani_boutique", "tailor_boutique", "boutique"),
+        ("nisha_boutiq", "tailor_boutique", "boutiq"),
+        ("anita_boutik", "tailor_boutique", "boutik"),
+        ("style_bootik", "tailor_boutique", "bootik"),
+        ("fun_toyshop", "toys", "toyshop"),
+        ("kiddo_toys", "toys", "toys"),
+        ("jio_telecom", "telecom", "telecom"),
+        ("net_cybercafe", "books_print_cyber", "cybercafe"),
+        ("fast_xerox", "books_print_cyber", "xerox"),
+        ("nike_store", "brand_store", "store"),
+    ]
+    for shop_id, expected_key, expected_kw in samples:
+        prof = shop_profiles.detect_shop_profile(shop_id)
+        assert prof["key"] == expected_key
+        assert prof["matched_keyword"] == expected_kw
+
+    # Domain-specific supplier risk works for paint & tailor
+    paint_prof = shop_profiles.detect_shop_profile("modern_paint")
+    paint_eval = _evaluate_supplier_from_memory(
+        "Berger Depot",
+        "WeatherCoat 20L",
+        "10 buckets",
+        "Tuesday",
+        "- Tuesday batch had dented lids and wrong shade.",
+        use_memory=True,
+        shop_profile=paint_prof,
+    )
+    assert paint_eval["badge"] == "red"
+
+    # Signing up as sharma_tailor renders Tailor UI & preview endpoint works
+    client = TestClient(app)
+    preview = client.get("/api/shop/profile?shop_id=sharma_tailor")
+    assert preview.status_code == 200
+    assert preview.json()["label"] == "Tailor Shop"
+
+    client.post(
+        "/api/auth/register",
+        json={
+            "full_name": "Sharma Ji",
+            "gmail": "sharma.tailor@gmail.com",
+            "password": "Password123!",
+            "shop_id": "sharma_tailor",
+            "grant_gmail_permission": True,
+            "accept_terms": True,
+        },
+    )
+    home = client.get("/")
+    assert home.status_code == 200
+    assert "Sharma Tailor" in home.text
+    assert "1. Customer Credit &amp; Fitting" in home.text
+    assert "2. Fabric &amp; Mill PO Guard" in home.text
+
+
 @pytest.mark.skipif(
     not os.getenv("GENIFFY_API_KEY"),
     reason="GENIFFY_API_KEY not set; skipping live Geniffy round-trip test.",

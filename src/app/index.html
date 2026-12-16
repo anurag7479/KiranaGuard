@@ -113,10 +113,17 @@
   <header class="bg-white border-b border-stone-200 sticky top-0 z-10">
     <div class="max-w-5xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
       <div class="flex items-center gap-3">
-        <div class="w-9 h-9 rounded-lg bg-emerald-700 text-white flex items-center justify-center font-bold text-lg">K</div>
+        <div class="w-9 h-9 rounded-lg bg-emerald-700 text-white flex items-center justify-center font-bold text-lg">
+          {{ (shop_profile.display_name[0] | upper) if current_user else 'K' }}
+        </div>
         <div>
-          <h1 class="font-bold text-lg leading-tight">KiranaGuard</h1>
-          <p class="text-xs text-stone-500">Counter Credit & Supplier Memory • Powered by Geniffy</p>
+          <div class="flex items-center gap-2">
+            <h1 class="font-bold text-lg leading-tight">{{ shop_profile.display_name if current_user else 'KiranaGuard' }}</h1>
+            {% if current_user %}
+            <span class="text-[10px] font-bold px-2 py-0.5 rounded-full text-white" style="background:{{ shop_profile.badge_color }}">{{ shop_profile.label }}</span>
+            {% endif %}
+          </div>
+          <p class="text-xs text-stone-500">{{ shop_profile.tagline if current_user else 'Adaptive Shop Credit & Supplier Memory' }} • Powered by Geniffy</p>
         </div>
       </div>
 
@@ -224,9 +231,13 @@
           </div>
         </div>
         <div>
-          <label class="block text-xs font-medium text-stone-700 mb-1">Shop Space ID <span class="text-stone-500">(optional)</span></label>
-          <input id="regShopId" type="text" placeholder="Leave blank for new shop, or enter existing e.g. sharma_kirana"
+          <label class="block text-xs font-medium text-stone-700 mb-1">Shop Name &amp; Keyword (<code>shopname_keyword</code>)</label>
+          <input id="regShopId" type="text" oninput="previewShopKeyword(this.value)"
+            placeholder="e.g., sharma_tailor, royal_jwellery, modern_paint, patel_boutik"
             class="w-full px-3 py-2 border border-stone-300 rounded-lg text-sm" />
+          <div id="shopTypePreview" class="mt-1.5 text-[11px] bg-emerald-50 border border-emerald-200 rounded px-2.5 py-1.5 text-emerald-900">
+            Supports: tailor, grocery, paint, jwellery, cafe, furniture, beddinghouse, stationery, bookshop, boutique/boutik, toyshop, telecom, cybercafe, xerox, wholesaler, or any brand name.
+          </div>
           <p class="text-[11px] text-stone-500 mt-1">Joining an existing shop requires the Shop Owner to approve your Gmail permission.</p>
         </div>
 
@@ -278,11 +289,11 @@
     <div class="flex flex-wrap gap-2 mb-6 border-b border-stone-200 pb-2">
       <button onclick="showTab('credit')" id="tab-credit"
         class="tab-btn px-4 py-2 rounded-lg text-sm font-semibold bg-emerald-700 text-white">
-        1. Credit Check (Udhaar)
+        {{ shop_profile.tab1_title }}
       </button>
       <button onclick="showTab('supplier')" id="tab-supplier"
         class="tab-btn px-4 py-2 rounded-lg text-sm font-semibold bg-white text-stone-700 border border-stone-200 hover:bg-stone-100">
-        2. Supplier PO Guard
+        {{ shop_profile.tab2_title }}
       </button>
       <button onclick="showTab('memory'); loadMemoryView();" id="tab-memory"
         class="tab-btn px-4 py-2 rounded-lg text-sm font-semibold bg-white text-stone-700 border border-stone-200 hover:bg-stone-100">
@@ -297,42 +308,42 @@
     <!-- TAB 1: CREDIT CHECK -->
     <section id="panel-credit" class="grid md:grid-cols-2 gap-6">
       <div class="bg-white p-5 rounded-xl border border-stone-200 shadow-sm">
-        <h2 class="font-bold text-base mb-1">Evaluate Customer Credit Request</h2>
-        <p class="text-xs text-stone-500 mb-4">Recalls past repayment & preferences from Geniffy before approving.</p>
+        <h2 class="font-bold text-base mb-1">{{ shop_profile.credit_heading }}</h2>
+        <p class="text-xs text-stone-500 mb-4">{{ shop_profile.credit_subtitle }}</p>
 
         <div class="space-y-3">
           <div>
-            <label class="block text-xs font-medium text-stone-700 mb-1">Customer Name</label>
-            <input id="creditCustomer" type="text" placeholder="e.g., Ramesh"
+            <label class="block text-xs font-medium text-stone-700 mb-1">{{ shop_profile.customer_label }}</label>
+            <input id="creditCustomer" type="text" placeholder="{{ shop_profile.customer_placeholder }}"
               class="w-full px-3 py-2 border border-stone-300 rounded-lg text-sm" />
           </div>
           <div class="grid grid-cols-2 gap-3">
             <div>
-              <label class="block text-xs font-medium text-stone-700 mb-1">Amount (₹)</label>
+              <label class="block text-xs font-medium text-stone-700 mb-1">{{ shop_profile.amount_label }}</label>
               <input id="creditAmount" type="number" value="2500"
                 class="w-full px-3 py-2 border border-stone-300 rounded-lg text-sm" />
             </div>
             <div>
-              <label class="block text-xs font-medium text-stone-700 mb-1">Items / Note</label>
-              <input id="creditItems" type="text" placeholder="e.g., 10kg rice, oil"
+              <label class="block text-xs font-medium text-stone-700 mb-1">{{ shop_profile.items_label }}</label>
+              <input id="creditItems" type="text" placeholder="{{ shop_profile.items_placeholder }}"
                 class="w-full px-3 py-2 border border-stone-300 rounded-lg text-sm" />
             </div>
           </div>
           <button onclick="runCreditCheck()"
             class="w-full bg-emerald-700 text-white font-semibold py-2.5 rounded-lg text-sm hover:bg-emerald-800">
-            Run Credit Check
+            {{ shop_profile.credit_btn }}
           </button>
         </div>
 
         <hr class="my-5 border-stone-200" />
 
-        <h3 class="font-bold text-sm mb-1">Record Customer Outcome (Save to Geniffy)</h3>
-        <p class="text-xs text-stone-500 mb-3">Log real repayment outcomes or brand preferences for future counter staff.</p>
+        <h3 class="font-bold text-sm mb-1">{{ shop_profile.credit_log_heading }}</h3>
+        <p class="text-xs text-stone-500 mb-3">{{ shop_profile.credit_log_subtitle }}</p>
         <div class="space-y-2.5">
-          <input id="creditLogName" type="text" placeholder="Customer name (e.g., Ramesh)"
+          <input id="creditLogName" type="text" placeholder="{{ shop_profile.customer_placeholder }}"
             class="w-full px-3 py-2 border border-stone-300 rounded-lg text-sm" />
           <textarea id="creditLogText" rows="2"
-            placeholder="e.g., Cleared ₹2,000 bill 14 days late. Only buys India Gate Basmati."
+            placeholder="{{ shop_profile.credit_log_placeholder }}"
             class="w-full px-3 py-2 border border-stone-300 rounded-lg text-sm"></textarea>
           <button onclick="logOutcome('credit')"
             class="w-full bg-stone-800 text-white font-semibold py-2 rounded-lg text-sm hover:bg-stone-700">
@@ -343,7 +354,7 @@
 
       <div id="creditResult" class="bg-white p-5 rounded-xl border border-stone-200 shadow-sm flex flex-col justify-between">
         <div class="text-sm text-stone-500">
-          Run a credit check to see how Geniffy memory changes the counter decision.
+          Run a check to see how Geniffy memory adapts decisions for <strong>{{ shop_profile.label }}</strong>.
         </div>
       </div>
     </section>
@@ -351,24 +362,24 @@
     <!-- TAB 2: SUPPLIER PO GUARD -->
     <section id="panel-supplier" class="hidden grid md:grid-cols-2 gap-6">
       <div class="bg-white p-5 rounded-xl border border-stone-200 shadow-sm">
-        <h2 class="font-bold text-base mb-1">Check & Draft Supplier Purchase Order</h2>
-        <p class="text-xs text-stone-500 mb-4">Recalls past short-weights, spoilage, or day-of-week issues before ordering.</p>
+        <h2 class="font-bold text-base mb-1">{{ shop_profile.sup_heading }}</h2>
+        <p class="text-xs text-stone-500 mb-4">{{ shop_profile.sup_subtitle }}</p>
 
         <div class="space-y-3">
           <div>
-            <label class="block text-xs font-medium text-stone-700 mb-1">Supplier Name</label>
-            <input id="supName" type="text" placeholder="e.g., Gupta Wholesale"
+            <label class="block text-xs font-medium text-stone-700 mb-1">{{ shop_profile.sup_label }}</label>
+            <input id="supName" type="text" placeholder="{{ shop_profile.sup_placeholder }}"
               class="w-full px-3 py-2 border border-stone-300 rounded-lg text-sm" />
           </div>
           <div class="grid grid-cols-3 gap-2">
             <div class="col-span-2">
-              <label class="block text-xs font-medium text-stone-700 mb-1">Item</label>
-              <input id="supItem" type="text" placeholder="e.g., Basmati Rice 25kg"
+              <label class="block text-xs font-medium text-stone-700 mb-1">{{ shop_profile.sup_item_label }}</label>
+              <input id="supItem" type="text" placeholder="{{ shop_profile.sup_item_placeholder }}"
                 class="w-full px-3 py-2 border border-stone-300 rounded-lg text-sm" />
             </div>
             <div>
               <label class="block text-xs font-medium text-stone-700 mb-1">Qty</label>
-              <input id="supQty" type="text" value="10 bags"
+              <input id="supQty" type="text" value="{{ shop_profile.sup_qty_default }}"
                 class="w-full px-3 py-2 border border-stone-300 rounded-lg text-sm" />
             </div>
           </div>
@@ -385,7 +396,7 @@
           </div>
           <button onclick="runSupplierCheck()"
             class="w-full bg-emerald-700 text-white font-semibold py-2.5 rounded-lg text-sm hover:bg-emerald-800">
-            Check & Draft PO
+            Check &amp; Draft PO
           </button>
         </div>
 
@@ -393,10 +404,10 @@
 
         <h3 class="font-bold text-sm mb-1">Record Delivery Outcome (Save to Geniffy)</h3>
         <div class="space-y-2.5">
-          <input id="supLogName" type="text" placeholder="Supplier name (e.g., Gupta Wholesale)"
+          <input id="supLogName" type="text" placeholder="{{ shop_profile.sup_placeholder }}"
             class="w-full px-3 py-2 border border-stone-300 rounded-lg text-sm" />
           <textarea id="supLogText" rows="2"
-            placeholder="e.g., Tuesday rice delivery was 2kg short per bag and 1 bag was wet."
+            placeholder="{{ shop_profile.sup_log_placeholder }}"
             class="w-full px-3 py-2 border border-stone-300 rounded-lg text-sm"></textarea>
           <button onclick="logOutcome('supplier')"
             class="w-full bg-stone-800 text-white font-semibold py-2 rounded-lg text-sm hover:bg-stone-700">
@@ -407,7 +418,7 @@
 
       <div id="supplierResult" class="bg-white p-5 rounded-xl border border-stone-200 shadow-sm">
         <div class="text-sm text-stone-500">
-          Draft a PO to check supplier history in Geniffy.
+          Draft a PO to check supplier history for <strong>{{ shop_profile.label }}</strong> in Geniffy.
         </div>
       </div>
     </section>
@@ -417,8 +428,8 @@
       <div class="bg-white p-5 rounded-xl border border-stone-200 shadow-sm">
         <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
           <div>
-            <h2 class="font-bold text-base">What Does KiranaGuard Remember?</h2>
-            <p class="text-xs text-stone-500">Live view of your shop's isolated Geniffy space via <code>context()</code>.</p>
+            <h2 class="font-bold text-base">What Does {{ shop_profile.display_name }} Remember?</h2>
+            <p class="text-xs text-stone-500">Live view of your {{ shop_profile.label }} Geniffy space via <code>context()</code>.</p>
           </div>
           <div class="flex gap-2">
             <button onclick="loadMemoryView()"
@@ -434,7 +445,7 @@
 
         <div class="flex gap-2 mb-4">
           <input id="memoryQuestion" type="text"
-            value="What do you remember about customers, credit history, and suppliers?"
+            value="{{ shop_profile.memory_question }}"
             class="flex-1 px-3 py-2 border border-stone-300 rounded-lg text-sm" />
           <button onclick="loadMemoryView()"
             class="px-4 py-2 bg-emerald-700 text-white text-sm font-semibold rounded-lg hover:bg-emerald-800">
@@ -567,6 +578,26 @@
 
     function closeTermsModal() {
       document.getElementById('termsModal').classList.add('hidden');
+    }
+
+    let _shopPreviewTimer = null;
+    function previewShopKeyword(val) {
+      clearTimeout(_shopPreviewTimer);
+      const box = document.getElementById('shopTypePreview');
+      if (!box) return;
+      const v = val.trim();
+      if (!v) {
+        box.textContent = 'Supports: tailor, grocery, paint, jwellery, cafe, furniture, beddinghouse, stationery, bookshop, boutique/boutik, toyshop, telecom, cybercafe, xerox, wholesaler, or any brand name.';
+        return;
+      }
+      _shopPreviewTimer = setTimeout(async () => {
+        try {
+          const res = await fetch(`/api/shop/profile?shop_id=${encodeURIComponent(v)}`);
+          if (!res.ok) return;
+          const p = await res.json();
+          box.innerHTML = `Detected Shop UI &amp; Geniffy Profile: <strong>${p.label}</strong> (keyword: <code>${p.matched_keyword}</code>)`;
+        } catch (_) {}
+      }, 180);
     }
 
     function switchAuthMode(mode) {

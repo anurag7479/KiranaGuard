@@ -174,22 +174,24 @@ def save_ledger_entry(
     entity_name: str,
     outcome_text: str,
     actor_gmail: str,
+    shop_type: str = "Retail Shop",
 ) -> dict[str, Any]:
     """
     Persist a shop outcome to BOTH Geniffy semantic memory (memories.add)
     and Geniffy's per-shop structured JSON file (/db/ledger.json).
     """
     if category == "credit":
-        note = f"Customer {entity_name} (udhaar/credit log by {actor_gmail}): {outcome_text}"
-        title = f"Credit log: {entity_name}"
+        note = f"[{shop_type} · credit] Customer {entity_name} (logged by {actor_gmail}): {outcome_text}"
+        title = f"{shop_type} credit log: {entity_name}"
     else:
-        note = f"Supplier {entity_name} (delivery/PO log by {actor_gmail}): {outcome_text}"
-        title = f"Supplier log: {entity_name}"
+        note = f"[{shop_type} · supplier] Supplier {entity_name} (logged by {actor_gmail}): {outcome_text}"
+        title = f"{shop_type} supplier log: {entity_name}"
 
     mem_res = remember(user_id, user_message=note, title=title)
 
     entry = {
         "id": uuid.uuid4().hex[:10],
+        "shop_type": shop_type,
         "category": category,
         "entity_name": entity_name,
         "outcome_text": outcome_text,
