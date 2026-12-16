@@ -243,6 +243,38 @@ def test_geniffy_ledger_backend_endpoints(isolated_db, monkeypatch):
     assert client.get("/api/ledger").json()["records"] == []
 
 
+def test_excel_auto_sync_on_signup_and_export_endpoint(isolated_db):
+    import io
+    from openpyxl import load_workbook
+
+    client = TestClient(app)
+    reg = client.post(
+        "/api/auth/register",
+        json={
+            "full_name": "Sayan Kundu",
+            "gmail": "excel.owner@gmail.com",
+            "password": "Password123!",
+            "shop_id": "excel_shop",
+            "grant_gmail_permission": True,
+            "accept_terms": True,
+        },
+    )
+    assert reg.status_code == 200
+
+    excel_path = auth.get_excel_path()
+    assert excel_path.exists()
+    wb = load_workbook(excel_path)
+    ws = wb.active
+    emails = [row[2] for row in ws.iter_rows(min_row=2, values_only=True)]
+    assert "excel.owner@gmail.com" in emails
+
+    dl = client.get("/api/auth/users/export.xlsx")
+    assert dl.status_code == 200
+    assert "spreadsheetml.sheet" in dl.headers["content-type"]
+    wb_dl = load_workbook(io.BytesIO(dl.content))
+    assert wb_dl.active.cell(2, 3).value == "excel.owner@gmail.com"
+
+
 def test_credit_fails_without_geniffy_and_caps_with_geniffy():
     off_res = _evaluate_credit_from_memory(
         customer_name="Ramesh",

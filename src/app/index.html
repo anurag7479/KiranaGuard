@@ -481,15 +481,23 @@
         </div>
 
         <div class="bg-white p-5 rounded-xl border border-stone-200 shadow-sm space-y-4">
-          <div>
-            <h2 class="font-bold text-base mb-1">Gmail Permission Access Control</h2>
-            <p class="text-xs text-stone-500">
-              {% if current_user.role == 'owner' %}
-              As Shop Owner, grant, restrict to read-only, or revoke Gmail access for new users joining <code>{{ shop_id }}</code>.
-              {% else %}
-              Your Gmail access level: <strong>{{ current_user.permission_status }}</strong>. Only the shop owner can change member permissions.
-              {% endif %}
-            </p>
+          <div class="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h2 class="font-bold text-base mb-1">Gmail Permission Access Control</h2>
+              <p class="text-xs text-stone-500">
+                {% if current_user.role == 'owner' %}
+                As Shop Owner, grant, restrict to read-only, or revoke Gmail access for new users joining <code>{{ shop_id }}</code>.
+                {% else %}
+                Your Gmail access level: <strong>{{ current_user.permission_status }}</strong>. Only the shop owner can change member permissions.
+                {% endif %}
+              </p>
+            </div>
+            {% if current_user.role == 'owner' %}
+            <a href="/api/auth/users/export.xlsx"
+              class="px-3 py-1.5 bg-emerald-700 text-white text-xs font-semibold rounded-lg shrink-0">
+              Download Excel (.xlsx)
+            </a>
+            {% endif %}
           </div>
           <div id="shopUsersList" class="space-y-2.5 text-xs">Loading...</div>
 

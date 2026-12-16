@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import io
+import logging
 import os
 import re
 import secrets
@@ -16,7 +18,16 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Optional
 
+from openpyxl import Workbook
+from openpyxl.styles import Font, PatternFill
+
+logger = logging.getLogger("kiranaguard.auth")
+
 DB_PATH = Path(os.getenv("KIRANAGUARD_DB_PATH", str(Path(__file__).resolve().parents[2] / "data" / "kiranaguard.db")))
+
+
+def get_excel_path() -> Path:
+    return DB_PATH.parent / "users_registry.xlsx"
 
 TERMS_VERSION = "2026.1"
 
@@ -218,6 +229,7 @@ def register_user(
         )
         user_id = cur.lastrowid
         row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+    sync_users_to_excel()
     return _public_user(row)
 
 
@@ -353,7 +365,101 @@ def set_gmail_permission(owner_user: dict[str, Any], target_gmail: str, permissi
             (permission_status, row["id"]),
         )
         updated = conn.execute("SELECT * FROM users WHERE id = ?", (row["id"],)).fetchone()
+    sync_users_to_excel()
     return _public_user(updated)
+
+
+def build_users_excel_bytes(shop_id: Optional[str] = None) -> bytes:
+    """Build a formatted .xlsx workbook of registered users (never including password hashes)."""
+    init_db()
+    with _connect() as conn:
+        if shop_id:
+            rows = conn.execute(
+                """
+                SELECT id, full_name, gmail, shop_id, role, permission_status,
+                       gmail_permission_granted, terms_accepted, terms_version, created_at
+                FROM users
+                WHERE shop_id = ?
+                ORDER BY id ASC
+                """,
+                (shop_id,),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT id, full_name, gmail, shop_id, role, permission_status,
+                       gmail_permission_granted, terms_accepted, terms_version, created_at
+                FROM users
+                ORDER BY id ASC
+                """
+            ).fetchall()
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "KiranaGuard Users"
+
+    headers = [
+        "ID",
+        "Full Name",
+        "Gmail",
+        "Shop ID",
+        "Role",
+        "Permission Status",
+        "Gmail Permission",
+        "Terms Accepted",
+        "Terms Version",
+        "Registered At (UTC)",
+    ]
+    ws.append(headers)
+
+    header_fill = PatternFill(start_color="047857", end_color="047857", fill_type="solid")
+    header_font = Font(bold=True, color="FFFFFF")
+    for cell in ws[1]:
+        cell.fill = header_fill
+        cell.font = header_font
+
+    for r in rows:
+        ws.append(
+            [
+                r["id"],
+                r["full_name"],
+                r["gmail"],
+                r["shop_id"],
+                r["role"],
+                r["permission_status"],
+                "Yes" if r["gmail_permission_granted"] else "No",
+                "Yes" if r["terms_accepted"] else "No",
+                r["terms_version"] or "",
+                r["created_at"],
+            ]
+        )
+
+    ws.freeze_panes = "A2"
+    for col in ws.columns:
+        max_len = max((len(str(c.value or "")) for c in col), default=10)
+        ws.column_dimensions[col[0].column_letter].width = min(max_len + 4, 42)
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def sync_users_to_excel() -> Optional[Path]:
+    """
+    Auto-update data/users_registry.xlsx whenever a user signs up or permissions change.
+    If Microsoft Excel currently locks the file, writes a fallback copy instead of failing.
+    """
+    excel_path = get_excel_path()
+    excel_path.parent.mkdir(parents=True, exist_ok=True)
+    data = build_users_excel_bytes()
+    try:
+        excel_path.write_bytes(data)
+        return excel_path
+    except PermissionError:
+        fallback = excel_path.with_name("users_registry_latest.xlsx")
+        logger.warning("users_registry.xlsx is open in Excel; wrote latest snapshot to %s", fallback)
+        fallback.write_bytes(data)
+        return fallback
 
 
 def get_lan_ips() -> list[str]:

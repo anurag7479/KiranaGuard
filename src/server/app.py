@@ -470,6 +470,22 @@ async def update_gmail_permission(
     return {"updated_user": updated}
 
 
+@app.get("/api/auth/users/export.xlsx")
+async def export_users_excel(
+    kg_session: Optional[str] = Cookie(default=None),
+    authorization: Optional[str] = Header(default=None),
+):
+    user = _require_user(kg_session, authorization, owner_only=True)
+    xlsx_bytes = auth.build_users_excel_bytes(shop_id=user["shop_id"])
+    return Response(
+        content=xlsx_bytes,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": f'attachment; filename="kiranaguard_{user["shop_id"]}_users.xlsx"'
+        },
+    )
+
+
 @app.delete("/api/auth/sessions/{token_prefix}")
 async def revoke_device_session(
     token_prefix: str,
