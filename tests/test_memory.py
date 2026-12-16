@@ -230,21 +230,19 @@ def test_geniffy_ledger_backend_endpoints(isolated_db, monkeypatch):
         },
     )
     assert log_res.status_code == 200
-    entry_id = log_res.json()["entry"]["id"]
     assert len(added_notes) == 1
 
-    led_res = client.get("/api/ledger")
-    assert led_res.status_code == 200
-    assert len(led_res.json()["records"]) == 1
-    assert led_res.json()["records"][0]["entity_name"] == "Ramesh"
+    # Browser/HTTP clients cannot access raw DB endpoints
+    assert client.get("/api/ledger").status_code == 404
+    assert client.get("/api/auth/users/export.xlsx").status_code == 404
 
-    del_res = client.delete(f"/api/ledger/{entry_id}")
-    assert del_res.status_code == 200
-    assert client.get("/api/ledger").json()["records"] == []
+    # Server-side handler/developer still has full access via memory.py
+    records = memory.list_ledger_entries("ledger_shop")
+    assert len(records) == 1
+    assert records[0]["entity_name"] == "Ramesh"
 
 
-def test_excel_auto_sync_on_signup_and_export_endpoint(isolated_db):
-    import io
+def test_excel_auto_sync_on_signup_server_only(isolated_db):
     from openpyxl import load_workbook
 
     client = TestClient(app)
@@ -261,18 +259,16 @@ def test_excel_auto_sync_on_signup_and_export_endpoint(isolated_db):
     )
     assert reg.status_code == 200
 
+    # HTTP export is disabled for end users
+    assert client.get("/api/auth/users/export.xlsx").status_code == 404
+
+    # Local Excel file on server is updated for developer/app handler
     excel_path = auth.get_excel_path()
     assert excel_path.exists()
     wb = load_workbook(excel_path)
     ws = wb.active
     emails = [row[2] for row in ws.iter_rows(min_row=2, values_only=True)]
     assert "excel.owner@gmail.com" in emails
-
-    dl = client.get("/api/auth/users/export.xlsx")
-    assert dl.status_code == 200
-    assert "spreadsheetml.sheet" in dl.headers["content-type"]
-    wb_dl = load_workbook(io.BytesIO(dl.content))
-    assert wb_dl.active.cell(2, 3).value == "excel.owner@gmail.com"
 
 
 def test_delete_account_removes_user_and_updates_excel(isolated_db):

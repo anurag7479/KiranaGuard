@@ -470,22 +470,6 @@ async def update_gmail_permission(
     return {"updated_user": updated}
 
 
-@app.get("/api/auth/users/export.xlsx")
-async def export_users_excel(
-    kg_session: Optional[str] = Cookie(default=None),
-    authorization: Optional[str] = Header(default=None),
-):
-    user = _require_user(kg_session, authorization, owner_only=True)
-    xlsx_bytes = auth.build_users_excel_bytes(shop_id=user["shop_id"])
-    return Response(
-        content=xlsx_bytes,
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={
-            "Content-Disposition": f'attachment; filename="kiranaguard_{user["shop_id"]}_users.xlsx"'
-        },
-    )
-
-
 @app.delete("/api/auth/sessions/{token_prefix}")
 async def revoke_device_session(
     token_prefix: str,
@@ -602,38 +586,6 @@ async def log_outcome(
         raise HTTPException(status_code=502, detail=str(exc))
 
     return {"shop_id": active_shop, **res}
-
-
-@app.get("/api/ledger")
-async def get_ledger(
-    category: Optional[str] = None,
-    kg_session: Optional[str] = Cookie(default=None),
-    authorization: Optional[str] = Header(default=None),
-):
-    user = _require_user(kg_session, authorization)
-    active_shop = user["shop_id"]
-    try:
-        records = memory.list_ledger_entries(active_shop, category=category)
-    except RuntimeError as exc:
-        raise HTTPException(status_code=502, detail=str(exc))
-    return {"shop_id": active_shop, "records": records}
-
-
-@app.delete("/api/ledger/{entry_id}")
-async def delete_ledger_entry_endpoint(
-    entry_id: str,
-    kg_session: Optional[str] = Cookie(default=None),
-    authorization: Optional[str] = Header(default=None),
-):
-    user = _require_user(kg_session, authorization, write=True)
-    active_shop = user["shop_id"]
-    try:
-        deleted = memory.delete_ledger_entry(active_shop, entry_id)
-    except RuntimeError as exc:
-        raise HTTPException(status_code=502, detail=str(exc))
-    if not deleted:
-        raise HTTPException(status_code=404, detail="Ledger entry not found.")
-    return {"shop_id": active_shop, "deleted_entry_id": entry_id}
 
 
 @app.get("/api/memory")

@@ -447,12 +447,7 @@
         </div>
 
         <h3 class="font-bold text-sm mb-2">Stored Memory Items (Correctable)</h3>
-        <div id="memoryItems" class="space-y-2 mb-5"></div>
-
-        <hr class="my-4 border-stone-200" />
-        <h3 class="font-bold text-sm mb-1">Geniffy Database Ledger (<code>/db/ledger.json</code>)</h3>
-        <p class="text-xs text-stone-500 mb-2">Structured credit &amp; supplier records persisted directly in your shop's Geniffy space.</p>
-        <div id="ledgerItems" class="space-y-2"></div>
+        <div id="memoryItems" class="space-y-2"></div>
       </div>
     </section>
 
@@ -482,23 +477,15 @@
         </div>
 
         <div class="bg-white p-5 rounded-xl border border-stone-200 shadow-sm space-y-4">
-          <div class="flex flex-wrap items-start justify-between gap-2">
-            <div>
-              <h2 class="font-bold text-base mb-1">Gmail Permission Access Control</h2>
-              <p class="text-xs text-stone-500">
-                {% if current_user.role == 'owner' %}
-                As Shop Owner, grant, restrict to read-only, or revoke Gmail access for new users joining <code>{{ shop_id }}</code>.
-                {% else %}
-                Your Gmail access level: <strong>{{ current_user.permission_status }}</strong>. Only the shop owner can change member permissions.
-                {% endif %}
-              </p>
-            </div>
-            {% if current_user.role == 'owner' %}
-            <a href="/api/auth/users/export.xlsx"
-              class="px-3 py-1.5 bg-emerald-700 text-white text-xs font-semibold rounded-lg shrink-0">
-              Download Excel (.xlsx)
-            </a>
-            {% endif %}
+          <div>
+            <h2 class="font-bold text-base mb-1">Gmail Permission Access Control</h2>
+            <p class="text-xs text-stone-500">
+              {% if current_user.role == 'owner' %}
+              As Shop Owner, grant, restrict to read-only, or revoke Gmail access for new users joining <code>{{ shop_id }}</code>.
+              {% else %}
+              Your Gmail access level: <strong>{{ current_user.permission_status }}</strong>. Only the shop owner can change member permissions.
+              {% endif %}
+            </p>
           </div>
           <div id="shopUsersList" class="space-y-2.5 text-xs">Loading...</div>
 
@@ -848,68 +835,32 @@
       const q = document.getElementById('memoryQuestion').value.trim();
       const summaryEl = document.getElementById('memorySummary');
       const itemsEl = document.getElementById('memoryItems');
-      const ledgerEl = document.getElementById('ledgerItems');
       summaryEl.textContent = 'Querying Geniffy...';
       itemsEl.innerHTML = '';
-      if (ledgerEl) ledgerEl.innerHTML = 'Loading ledger...';
 
-      const [memRes, ledRes] = await Promise.all([
-        fetch(`/api/memory?q=${encodeURIComponent(q)}`),
-        fetch('/api/ledger'),
-      ]);
-      const data = await memRes.json();
-      if (!memRes.ok) {
-        summaryEl.textContent = data.detail || 'Error loading memory';
-      } else {
-        summaryEl.textContent = data.context;
-        if (!data.items || data.items.length === 0) {
-          itemsEl.innerHTML = '<div class="text-xs text-stone-500">No individual memory items listed yet.</div>';
-        } else {
-          itemsEl.innerHTML = data.items.map(item => `
-            <div class="flex items-start justify-between gap-3 bg-stone-50 border border-stone-200 rounded-lg p-3">
-              <div class="text-xs text-stone-800 flex-1">${item.text}</div>
-              ${item.id ? `
-              <div class="flex items-center gap-3 shrink-0">
-                <button onclick="promptCorrect(${item.id}, ${JSON.stringify(item.text).replace(/"/g, '&quot;')})"
-                  class="text-xs text-emerald-700 font-semibold hover:underline">Correct</button>
-                <button onclick="deleteMemoryItem(${item.id})"
-                  class="text-xs text-red-600 font-semibold hover:underline">Delete</button>
-              </div>` : ''}
-            </div>
-          `).join('');
-        }
-      }
-
-      if (ledgerEl) {
-        const ledData = await ledRes.json();
-        if (!ledRes.ok) {
-          ledgerEl.innerHTML = `<div class="text-xs text-red-400">${ledData.detail || 'Error loading ledger'}</div>`;
-        } else if (!ledData.records || ledData.records.length === 0) {
-          ledgerEl.innerHTML = '<div class="text-xs text-stone-500">No ledger entries saved in Geniffy yet.</div>';
-        } else {
-          ledgerEl.innerHTML = ledData.records.map(r => `
-            <div class="flex items-start justify-between gap-3 bg-stone-50 border border-stone-200 rounded-lg p-3">
-              <div class="text-xs flex-1">
-                <span class="uppercase font-bold text-emerald-700 mr-1.5">[${r.category}]</span>
-                <strong>${r.entity_name}</strong>: ${r.outcome_text}
-                <div class="text-[11px] text-stone-500 mt-0.5">Logged by ${r.logged_by} · ${r.created_at.slice(0, 19).replace('T', ' ')}</div>
-              </div>
-              <button onclick="deleteLedgerEntry('${r.id}')" class="text-xs text-red-600 font-semibold hover:underline shrink-0">Settle / Delete</button>
-            </div>
-          `).join('');
-        }
-      }
-    }
-
-    async function deleteLedgerEntry(entryId) {
-      if (!confirm('Remove this ledger record from Geniffy /db/ledger.json?')) return;
-      const res = await fetch(`/api/ledger/${entryId}`, { method: 'DELETE' });
+      const res = await fetch(`/api/memory?q=${encodeURIComponent(q)}`);
+      const data = await res.json();
       if (!res.ok) {
-        const err = await res.json();
-        return showToast(err.detail || 'Failed to delete ledger record', true);
+        summaryEl.textContent = data.detail || 'Error loading memory';
+        return;
       }
-      showToast('Ledger entry removed from Geniffy.');
-      loadMemoryView();
+      summaryEl.textContent = data.context;
+      if (!data.items || data.items.length === 0) {
+        itemsEl.innerHTML = '<div class="text-xs text-stone-500">No individual memory items listed yet.</div>';
+        return;
+      }
+      itemsEl.innerHTML = data.items.map(item => `
+        <div class="flex items-start justify-between gap-3 bg-stone-50 border border-stone-200 rounded-lg p-3">
+          <div class="text-xs text-stone-800 flex-1">${item.text}</div>
+          ${item.id ? `
+          <div class="flex items-center gap-3 shrink-0">
+            <button onclick="promptCorrect(${item.id}, ${JSON.stringify(item.text).replace(/"/g, '&quot;')})"
+              class="text-xs text-emerald-700 font-semibold hover:underline">Correct</button>
+            <button onclick="deleteMemoryItem(${item.id})"
+              class="text-xs text-red-600 font-semibold hover:underline">Delete</button>
+          </div>` : ''}
+        </div>
+      `).join('');
     }
 
     async function deleteMemoryItem(id) {
