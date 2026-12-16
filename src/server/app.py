@@ -46,6 +46,22 @@ app.add_middleware(
 )
 
 
+def _is_https(request: Request) -> bool:
+    proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+    return request.url.scheme == "https" or proto == "https"
+
+
+@app.middleware("http")
+async def security_headers_middleware(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    if _is_https(request):
+        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    return response
+
+
 def _extract_token(kg_session: Optional[str], authorization: Optional[str]) -> Optional[str]:
     if authorization and authorization.lower().startswith("bearer "):
         return authorization.split(" ", 1)[1].strip()
@@ -304,11 +320,12 @@ def _evaluate_supplier_from_memory(
 # --- Routes ---
 
 
-def _set_session_cookie(response: Response, token: str) -> None:
+def _set_session_cookie(response: Response, token: str, request: Request) -> None:
     response.set_cookie(
         key="kg_session",
         value=token,
         httponly=True,
+        secure=_is_https(request),
         samesite="lax",
         max_age=60 * 60 * 24 * 30,
     )
@@ -323,6 +340,7 @@ async def index(
     token = _extract_token(kg_session, authorization)
     user = auth.get_session_user(token)
     port = request.url.port or 8000
+    scheme = "https" if _is_https(request) else "http"
     return templates.TemplateResponse(
         request=request,
         name="index.html",
@@ -331,7 +349,7 @@ async def index(
             "shop_id": user["shop_id"] if user else "",
             "geniffy_configured": memory.is_configured(),
             "terms": auth.TERMS_AND_CONDITIONS,
-            "lan_urls": auth.get_lan_urls(port=port),
+            "lan_urls": auth.get_lan_urls(port=port, scheme=scheme),
         },
     )
 
@@ -357,11 +375,12 @@ async def register(payload: RegisterRequest, request: Request, response: Respons
 
     client_ip = request.client.host if request.client else ""
     token = auth.create_session(user["id"], payload.device_name, client_ip)
-    _set_session_cookie(response, token)
+    _set_session_cookie(response, token, request)
+    scheme = "https" if _is_https(request) else "http"
     return {
         "user": user,
         "session_token": token,
-        "lan_urls": auth.get_lan_urls(port=request.url.port or 8000),
+        "lan_urls": auth.get_lan_urls(port=request.url.port or 8000, scheme=scheme),
     }
 
 
@@ -374,11 +393,12 @@ async def login(payload: GmailLoginRequest, request: Request, response: Response
 
     client_ip = request.client.host if request.client else ""
     token = auth.create_session(user["id"], payload.device_name, client_ip)
-    _set_session_cookie(response, token)
+    _set_session_cookie(response, token, request)
+    scheme = "https" if _is_https(request) else "http"
     return {
         "user": user,
         "session_token": token,
-        "lan_urls": auth.get_lan_urls(port=request.url.port or 8000),
+        "lan_urls": auth.get_lan_urls(port=request.url.port or 8000, scheme=scheme),
     }
 
 
@@ -411,7 +431,10 @@ async def get_me(
         "user": user,
         "sessions": sessions,
         "shop_users": shop_users,
-        "lan_urls": auth.get_lan_urls(port=request.url.port or 8000),
+        "lan_urls": auth.get_lan_urls(
+            port=request.url.port or 8000,
+            scheme="https" if _is_https(request) else "http",
+        ),
     }
 
 

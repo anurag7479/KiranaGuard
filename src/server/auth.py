@@ -356,20 +356,26 @@ def set_gmail_permission(owner_user: dict[str, Any], target_gmail: str, permissi
     return _public_user(updated)
 
 
-def get_lan_urls(port: int = 8000) -> list[str]:
-    """Return local network URLs so other devices on Wi-Fi can open the app."""
-    urls = []
+def get_lan_ips() -> list[str]:
+    """Return non-loopback IPv4 addresses for LAN access."""
+    ips: list[str] = []
     try:
         hostname = socket.gethostname()
         for info in socket.getaddrinfo(hostname, None, socket.AF_INET):
             ip = info[4][0]
-            if not ip.startswith("127.") and ip not in urls:
-                urls.append(f"http://{ip}:{port}")
+            if not ip.startswith("127.") and ip not in ips:
+                ips.append(ip)
     except Exception:
         pass
-    if not urls:
-        urls.append(f"http://127.0.0.1:{port}")
-    return urls
+    return ips
+
+
+def get_lan_urls(port: int = 8000, scheme: str = "http") -> list[str]:
+    """Return local network URLs so other devices on Wi-Fi can open the app."""
+    ips = get_lan_ips()
+    if not ips:
+        return [f"{scheme}://127.0.0.1:{port}"]
+    return [f"{scheme}://{ip}:{port}" for ip in ips]
 
 
 def _public_user(row: sqlite3.Row) -> dict[str, Any]:

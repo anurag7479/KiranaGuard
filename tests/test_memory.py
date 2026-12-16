@@ -150,6 +150,29 @@ def test_simultaneous_multi_device_and_owner_gmail_permissions(isolated_db):
     assert blocked_write.status_code == 403
 
 
+def test_https_security_headers_and_secure_cookie(isolated_db):
+    client = TestClient(app)
+    res = client.get("/", headers={"X-Forwarded-Proto": "https"})
+    assert res.status_code == 200
+    assert res.headers["x-content-type-options"] == "nosniff"
+    assert res.headers["x-frame-options"] == "DENY"
+    assert "max-age=31536000" in res.headers["strict-transport-security"]
+
+    reg = client.post(
+        "/api/auth/register",
+        headers={"X-Forwarded-Proto": "https"},
+        json={
+            "full_name": "HTTPS Test",
+            "gmail": "https.test@gmail.com",
+            "password": "Password123!",
+            "grant_gmail_permission": True,
+            "accept_terms": True,
+        },
+    )
+    assert reg.status_code == 200
+    assert "; Secure" in reg.headers.get("set-cookie", "")
+
+
 def test_credit_fails_without_geniffy_and_caps_with_geniffy():
     off_res = _evaluate_credit_from_memory(
         customer_name="Ramesh",
