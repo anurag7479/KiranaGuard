@@ -30,7 +30,8 @@ class _FakeMySQLCursor:
             q = q.split("ON DUPLICATE KEY UPDATE")[0].strip()
             q = re.sub(r"^INSERT INTO", "INSERT OR REPLACE INTO", q, flags=re.IGNORECASE)
         q = q.replace("%s", "?").replace("= TRUE", "= 1").replace("= FALSE", "= 0")
-        self._cur.execute(q, params)
+        norm_params = tuple(p.isoformat() if hasattr(p, "isoformat") else p for p in params)
+        self._cur.execute(q, norm_params)
         self.lastrowid = self._cur.lastrowid
         self.rowcount = self._cur.rowcount
 

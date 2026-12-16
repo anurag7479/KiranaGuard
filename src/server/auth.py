@@ -517,7 +517,7 @@ def list_login_history(shop_id: str, limit: int = 20) -> list[dict[str, Any]]:
                 FROM login_history lh
                 JOIN users u ON u.email = lh.email
                 WHERE u.shop_id = %s
-                ORDER BY lh.logged_in_at DESC
+                ORDER BY lh.logged_in_at DESC, lh.id DESC
                 LIMIT %s
                 """,
                 (shop_id, limit),
