@@ -183,6 +183,66 @@ def test_static_files_and_favicon_no_404(isolated_db):
     assert client.get("/favicon.ico").status_code == 200
 
 
+def test_geniffy_ledger_backend_endpoints(isolated_db, monkeypatch):
+    from types import SimpleNamespace
+    from geniffy import NotFoundError
+
+    store = {}
+    added_notes = []
+
+    class FakeFiles:
+        def get(self, path):
+            if path not in store:
+                raise NotFoundError(404, {"error": "not found"})
+            return SimpleNamespace(path=path, text=store[path])
+
+        def put(self, path, text, labels=None):
+            store[path] = text
+            return SimpleNamespace(path=path, size=len(text))
+
+    class FakeMemories:
+        def add(self, messages=None, title=None, **kwargs):
+            added_notes.append((title, messages))
+            return SimpleNamespace(id="src_1", status="queued")
+
+    fake_space = SimpleNamespace(files=FakeFiles(), memories=FakeMemories())
+    monkeypatch.setattr(memory, "space_for", lambda uid: fake_space)
+
+    client = TestClient(app)
+    client.post(
+        "/api/auth/register",
+        json={
+            "full_name": "Sayan Kundu",
+            "gmail": "sayan.ledger@gmail.com",
+            "password": "Password123!",
+            "shop_id": "ledger_shop",
+            "grant_gmail_permission": True,
+            "accept_terms": True,
+        },
+    )
+
+    log_res = client.post(
+        "/api/log",
+        json={
+            "category": "credit",
+            "entity_name": "Ramesh",
+            "outcome_text": "Cleared ₹2,000 14 days late",
+        },
+    )
+    assert log_res.status_code == 200
+    entry_id = log_res.json()["entry"]["id"]
+    assert len(added_notes) == 1
+
+    led_res = client.get("/api/ledger")
+    assert led_res.status_code == 200
+    assert len(led_res.json()["records"]) == 1
+    assert led_res.json()["records"][0]["entity_name"] == "Ramesh"
+
+    del_res = client.delete(f"/api/ledger/{entry_id}")
+    assert del_res.status_code == 200
+    assert client.get("/api/ledger").json()["records"] == []
+
+
 def test_credit_fails_without_geniffy_and_caps_with_geniffy():
     off_res = _evaluate_credit_from_memory(
         customer_name="Ramesh",

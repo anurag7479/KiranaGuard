@@ -10,13 +10,16 @@ Follows the PS-06 Geniffy integration contract:
 
 from __future__ import annotations
 
+import json
 import logging
 import os
+import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
 from dotenv import load_dotenv
-from geniffy import Geniffy, GeniffyError
+from geniffy import Geniffy, GeniffyError, NotFoundError
 
 load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 
@@ -147,3 +150,88 @@ def wait_for_source(user_id: str, source_id: str, timeout: float = 90.0) -> Any:
         return space_for(user_id).sources.wait(source_id=source_id, timeout=timeout)
     except GeniffyError as exc:
         raise RuntimeError(_log_geniffy_error("sources.wait", exc)) from exc
+
+
+LEDGER_PATH = "/db/ledger.json"
+
+
+def _read_ledger_raw(user_id: str) -> list[dict[str, Any]]:
+    try:
+        f = space_for(user_id).files.get(LEDGER_PATH)
+        data = json.loads(f.text or "[]")
+        return data if isinstance(data, list) else []
+    except NotFoundError:
+        return []
+    except json.JSONDecodeError:
+        return []
+    except GeniffyError as exc:
+        raise RuntimeError(_log_geniffy_error("files.get", exc)) from exc
+
+
+def save_ledger_entry(
+    user_id: str,
+    category: str,
+    entity_name: str,
+    outcome_text: str,
+    actor_gmail: str,
+) -> dict[str, Any]:
+    """
+    Persist a shop outcome to BOTH Geniffy semantic memory (memories.add)
+    and Geniffy's per-shop structured JSON file (/db/ledger.json).
+    """
+    if category == "credit":
+        note = f"Customer {entity_name} (udhaar/credit log by {actor_gmail}): {outcome_text}"
+        title = f"Credit log: {entity_name}"
+    else:
+        note = f"Supplier {entity_name} (delivery/PO log by {actor_gmail}): {outcome_text}"
+        title = f"Supplier log: {entity_name}"
+
+    mem_res = remember(user_id, user_message=note, title=title)
+
+    entry = {
+        "id": uuid.uuid4().hex[:10],
+        "category": category,
+        "entity_name": entity_name,
+        "outcome_text": outcome_text,
+        "logged_by": actor_gmail,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    try:
+        records = _read_ledger_raw(user_id)
+        records.insert(0, entry)
+        space_for(user_id).files.put(
+            LEDGER_PATH,
+            json.dumps(records[:200], indent=2),
+            labels={"kind": "ledger"},
+        )
+    except GeniffyError as exc:
+        raise RuntimeError(_log_geniffy_error("files.put", exc)) from exc
+
+    return {"saved_note": note, "entry": entry, "geniffy": mem_res}
+
+
+def list_ledger_entries(
+    user_id: str, category: Optional[str] = None, limit: int = 50
+) -> list[dict[str, Any]]:
+    """Read structured shop ledger entries stored in Geniffy (/db/ledger.json)."""
+    records = _read_ledger_raw(user_id)
+    if category:
+        records = [r for r in records if r.get("category") == category]
+    return records[:limit]
+
+
+def delete_ledger_entry(user_id: str, entry_id: str) -> bool:
+    """Remove a settled record from Geniffy's structured ledger (/db/ledger.json)."""
+    records = _read_ledger_raw(user_id)
+    filtered = [r for r in records if r.get("id") != entry_id]
+    if len(filtered) == len(records):
+        return False
+    try:
+        space_for(user_id).files.put(
+            LEDGER_PATH,
+            json.dumps(filtered, indent=2),
+            labels={"kind": "ledger"},
+        )
+        return True
+    except GeniffyError as exc:
+        raise RuntimeError(_log_geniffy_error("files.put", exc)) from exc

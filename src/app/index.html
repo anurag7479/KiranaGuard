@@ -446,7 +446,12 @@
         </div>
 
         <h3 class="font-bold text-sm mb-2">Stored Memory Items (Correctable)</h3>
-        <div id="memoryItems" class="space-y-2"></div>
+        <div id="memoryItems" class="space-y-2 mb-5"></div>
+
+        <hr class="my-4 border-stone-200" />
+        <h3 class="font-bold text-sm mb-1">Geniffy Database Ledger (<code>/db/ledger.json</code>)</h3>
+        <p class="text-xs text-stone-500 mb-2">Structured credit &amp; supplier records persisted directly in your shop's Geniffy space.</p>
+        <div id="ledgerItems" class="space-y-2"></div>
       </div>
     </section>
 
@@ -815,32 +820,68 @@
       const q = document.getElementById('memoryQuestion').value.trim();
       const summaryEl = document.getElementById('memorySummary');
       const itemsEl = document.getElementById('memoryItems');
+      const ledgerEl = document.getElementById('ledgerItems');
       summaryEl.textContent = 'Querying Geniffy...';
       itemsEl.innerHTML = '';
+      if (ledgerEl) ledgerEl.innerHTML = 'Loading ledger...';
 
-      const res = await fetch(`/api/memory?q=${encodeURIComponent(q)}`);
-      const data = await res.json();
-      if (!res.ok) {
+      const [memRes, ledRes] = await Promise.all([
+        fetch(`/api/memory?q=${encodeURIComponent(q)}`),
+        fetch('/api/ledger'),
+      ]);
+      const data = await memRes.json();
+      if (!memRes.ok) {
         summaryEl.textContent = data.detail || 'Error loading memory';
-        return;
+      } else {
+        summaryEl.textContent = data.context;
+        if (!data.items || data.items.length === 0) {
+          itemsEl.innerHTML = '<div class="text-xs text-stone-500">No individual memory items listed yet.</div>';
+        } else {
+          itemsEl.innerHTML = data.items.map(item => `
+            <div class="flex items-start justify-between gap-3 bg-stone-50 border border-stone-200 rounded-lg p-3">
+              <div class="text-xs text-stone-800 flex-1">${item.text}</div>
+              ${item.id ? `
+              <div class="flex items-center gap-3 shrink-0">
+                <button onclick="promptCorrect(${item.id}, ${JSON.stringify(item.text).replace(/"/g, '&quot;')})"
+                  class="text-xs text-emerald-700 font-semibold hover:underline">Correct</button>
+                <button onclick="deleteMemoryItem(${item.id})"
+                  class="text-xs text-red-600 font-semibold hover:underline">Delete</button>
+              </div>` : ''}
+            </div>
+          `).join('');
+        }
       }
-      summaryEl.textContent = data.context;
-      if (!data.items || data.items.length === 0) {
-        itemsEl.innerHTML = '<div class="text-xs text-stone-500">No individual memory items listed yet.</div>';
-        return;
+
+      if (ledgerEl) {
+        const ledData = await ledRes.json();
+        if (!ledRes.ok) {
+          ledgerEl.innerHTML = `<div class="text-xs text-red-400">${ledData.detail || 'Error loading ledger'}</div>`;
+        } else if (!ledData.records || ledData.records.length === 0) {
+          ledgerEl.innerHTML = '<div class="text-xs text-stone-500">No ledger entries saved in Geniffy yet.</div>';
+        } else {
+          ledgerEl.innerHTML = ledData.records.map(r => `
+            <div class="flex items-start justify-between gap-3 bg-stone-50 border border-stone-200 rounded-lg p-3">
+              <div class="text-xs flex-1">
+                <span class="uppercase font-bold text-emerald-700 mr-1.5">[${r.category}]</span>
+                <strong>${r.entity_name}</strong>: ${r.outcome_text}
+                <div class="text-[11px] text-stone-500 mt-0.5">Logged by ${r.logged_by} · ${r.created_at.slice(0, 19).replace('T', ' ')}</div>
+              </div>
+              <button onclick="deleteLedgerEntry('${r.id}')" class="text-xs text-red-600 font-semibold hover:underline shrink-0">Settle / Delete</button>
+            </div>
+          `).join('');
+        }
       }
-      itemsEl.innerHTML = data.items.map(item => `
-        <div class="flex items-start justify-between gap-3 bg-stone-50 border border-stone-200 rounded-lg p-3">
-          <div class="text-xs text-stone-800 flex-1">${item.text}</div>
-          ${item.id ? `
-          <div class="flex items-center gap-3 shrink-0">
-            <button onclick="promptCorrect(${item.id}, ${JSON.stringify(item.text).replace(/"/g, '&quot;')})"
-              class="text-xs text-emerald-700 font-semibold hover:underline">Correct</button>
-            <button onclick="deleteMemoryItem(${item.id})"
-              class="text-xs text-red-600 font-semibold hover:underline">Delete</button>
-          </div>` : ''}
-        </div>
-      `).join('');
+    }
+
+    async function deleteLedgerEntry(entryId) {
+      if (!confirm('Remove this ledger record from Geniffy /db/ledger.json?')) return;
+      const res = await fetch(`/api/ledger/${entryId}`, { method: 'DELETE' });
+      if (!res.ok) {
+        const err = await res.json();
+        return showToast(err.detail || 'Failed to delete ledger record', true);
+      }
+      showToast('Ledger entry removed from Geniffy.');
+      loadMemoryView();
     }
 
     async function deleteMemoryItem(id) {

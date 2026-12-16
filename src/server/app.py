@@ -557,19 +557,50 @@ async def log_outcome(
 ):
     user = _require_user(kg_session, authorization, write=True)
     active_shop = user["shop_id"]
-    if payload.category == "credit":
-        note = f"Customer {payload.entity_name} (udhaar/credit log by {user['gmail']}): {payload.outcome_text}"
-        title = f"Credit log: {payload.entity_name}"
-    else:
-        note = f"Supplier {payload.entity_name} (delivery/PO log by {user['gmail']}): {payload.outcome_text}"
-        title = f"Supplier log: {payload.entity_name}"
-
     try:
-        res = memory.remember(active_shop, user_message=note, title=title)
+        res = memory.save_ledger_entry(
+            user_id=active_shop,
+            category=payload.category,
+            entity_name=payload.entity_name,
+            outcome_text=payload.outcome_text,
+            actor_gmail=user["gmail"],
+        )
     except RuntimeError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
 
-    return {"shop_id": active_shop, "saved_note": note, "geniffy": res}
+    return {"shop_id": active_shop, **res}
+
+
+@app.get("/api/ledger")
+async def get_ledger(
+    category: Optional[str] = None,
+    kg_session: Optional[str] = Cookie(default=None),
+    authorization: Optional[str] = Header(default=None),
+):
+    user = _require_user(kg_session, authorization)
+    active_shop = user["shop_id"]
+    try:
+        records = memory.list_ledger_entries(active_shop, category=category)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+    return {"shop_id": active_shop, "records": records}
+
+
+@app.delete("/api/ledger/{entry_id}")
+async def delete_ledger_entry_endpoint(
+    entry_id: str,
+    kg_session: Optional[str] = Cookie(default=None),
+    authorization: Optional[str] = Header(default=None),
+):
+    user = _require_user(kg_session, authorization, write=True)
+    active_shop = user["shop_id"]
+    try:
+        deleted = memory.delete_ledger_entry(active_shop, entry_id)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Ledger entry not found.")
+    return {"shop_id": active_shop, "deleted_entry_id": entry_id}
 
 
 @app.get("/api/memory")
