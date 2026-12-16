@@ -369,6 +369,19 @@ def set_gmail_permission(owner_user: dict[str, Any], target_gmail: str, permissi
     return _public_user(updated)
 
 
+def delete_user_account(user_id: int) -> Optional[dict[str, Any]]:
+    """Permanently delete a registered user account and update the Excel registry."""
+    init_db()
+    with _connect() as conn:
+        row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+        if row is None:
+            return None
+        deleted_info = _public_user(row)
+        conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
+    sync_users_to_excel()
+    return deleted_info
+
+
 def build_users_excel_bytes(shop_id: Optional[str] = None) -> bytes:
     """Build a formatted .xlsx workbook of registered users (never including password hashes)."""
     init_db()

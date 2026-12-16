@@ -275,6 +275,44 @@ def test_excel_auto_sync_on_signup_and_export_endpoint(isolated_db):
     assert wb_dl.active.cell(2, 3).value == "excel.owner@gmail.com"
 
 
+def test_delete_account_removes_user_and_updates_excel(isolated_db):
+    from openpyxl import load_workbook
+
+    client = TestClient(app)
+    reg = client.post(
+        "/api/auth/register",
+        json={
+            "full_name": "Temp User",
+            "gmail": "temp.delete@gmail.com",
+            "password": "Password123!",
+            "shop_id": "del_shop",
+            "grant_gmail_permission": True,
+            "accept_terms": True,
+        },
+    )
+    assert reg.status_code == 200
+
+    wb_before = load_workbook(auth.get_excel_path())
+    emails_before = [row[2] for row in wb_before.active.iter_rows(min_row=2, values_only=True)]
+    assert "temp.delete@gmail.com" in emails_before
+
+    del_res = client.delete("/api/auth/account")
+    assert del_res.status_code == 200
+    assert del_res.json()["status"] == "deleted"
+
+    # Session and login no longer work
+    assert client.get("/api/auth/me").status_code == 401
+    assert client.post(
+        "/api/auth/login",
+        json={"gmail": "temp.delete@gmail.com", "password": "Password123!"},
+    ).status_code == 401
+
+    # Excel sheet no longer contains the deleted user's details
+    wb_after = load_workbook(auth.get_excel_path())
+    emails_after = [row[2] for row in wb_after.active.iter_rows(min_row=2, values_only=True)]
+    assert "temp.delete@gmail.com" not in emails_after
+
+
 def test_credit_fails_without_geniffy_and_caps_with_geniffy():
     off_res = _evaluate_credit_from_memory(
         customer_name="Ramesh",

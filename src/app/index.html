@@ -266,9 +266,10 @@
         Your Gmail access to this shop has been revoked by the owner.
         {% endif %}
       </p>
-      <div class="flex gap-3">
+      <div class="flex flex-wrap gap-3">
         <button onclick="location.reload()" class="px-4 py-2 bg-emerald-700 text-white text-sm font-semibold rounded-lg">Refresh Status</button>
         <button onclick="logout()" class="px-4 py-2 bg-stone-800 text-white text-sm font-semibold rounded-lg">Sign Out</button>
+        <button onclick="deleteMyAccount()" class="px-4 py-2 bg-red-600 text-white text-sm font-semibold rounded-lg hover:bg-red-700">Delete Account</button>
       </div>
     </div>
 
@@ -510,6 +511,16 @@
             </div>
             <button onclick="openTermsModal()" class="px-3 py-1.5 bg-stone-800 text-white text-xs font-semibold rounded-lg">View Terms</button>
           </div>
+
+          <hr class="border-stone-200" />
+
+          <div class="flex items-center justify-between gap-3">
+            <div>
+              <h3 class="font-bold text-sm text-red-400">Delete My Account</h3>
+              <p class="text-xs text-stone-500">Deletes your user account, active sessions, and removes your row from the Excel sheet.</p>
+            </div>
+            <button onclick="deleteMyAccount()" class="px-3 py-1.5 bg-red-600 text-white text-xs font-semibold rounded-lg hover:bg-red-700 shrink-0">Delete Account</button>
+          </div>
         </div>
       </div>
     </section>
@@ -628,6 +639,15 @@
     async function logout() {
       await fetch('/api/auth/logout', { method: 'POST' });
       location.reload();
+    }
+
+    async function deleteMyAccount() {
+      if (!confirm('Permanently delete your KiranaGuard account and remove your details from the Excel sheet?')) return;
+      const res = await fetch('/api/auth/account', { method: 'DELETE' });
+      const data = await res.json();
+      if (!res.ok) return showToast(data.detail || 'Could not delete account', true);
+      showToast('Account deleted and removed from Excel.');
+      setTimeout(() => location.reload(), 600);
     }
 
     function copyText(txt) {

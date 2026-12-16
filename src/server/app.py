@@ -502,6 +502,23 @@ async def revoke_device_session(
     return {"status": "revoked", "token_prefix": token_prefix}
 
 
+@app.delete("/api/auth/account")
+async def delete_own_account(
+    response: Response,
+    kg_session: Optional[str] = Cookie(default=None),
+    authorization: Optional[str] = Header(default=None),
+):
+    token = _extract_token(kg_session, authorization)
+    user = auth.get_session_user(token)
+    if not user:
+        raise HTTPException(status_code=401, detail="Not signed in.")
+    deleted = auth.delete_user_account(user["id"])
+    response.delete_cookie("kg_session")
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Account not found.")
+    return {"status": "deleted", "gmail": deleted["gmail"]}
+
+
 @app.post("/api/credit/check")
 async def check_credit(
     payload: CreditCheckRequest,
