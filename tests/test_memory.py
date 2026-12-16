@@ -193,7 +193,7 @@ def test_geniffy_ledger_backend_endpoints(isolated_db, monkeypatch):
     class FakeFiles:
         def get(self, path):
             if path not in store:
-                raise NotFoundError(404, {"error": "not found"})
+                raise NotFoundError("not found", status=404)
             return SimpleNamespace(path=path, text=store[path])
 
         def put(self, path, text, labels=None):
