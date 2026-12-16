@@ -139,12 +139,12 @@
           <span class="text-[10px] uppercase font-bold px-1.5 py-0.5 rounded bg-emerald-700 text-white">{{ current_user.role }}</span>
         </div>
 
-        <!-- Geniffy Memory ON/OFF Toggle for Demo -->
+        <!-- Geniffy Memory Toggle -->
         <label class="flex items-center gap-2 cursor-pointer bg-stone-100 px-3 py-1.5 rounded-lg border border-stone-200">
-          <span class="text-xs font-semibold">Geniffy Memory:</span>
+          <span class="text-xs font-semibold">Smart Memory:</span>
           <input id="memoryToggle" type="checkbox" checked class="sr-only peer" onchange="updateMemoryBadge()" />
           <span id="memoryBadge"
-            class="text-xs font-bold px-2 py-0.5 rounded bg-emerald-600 text-white">ON</span>
+            class="text-xs font-bold px-2 py-0.5 rounded bg-emerald-600 text-white">Active</span>
         </label>
 
         <button onclick="logout()"
@@ -732,7 +732,7 @@
     function updateMemoryBadge() {
       const on = document.getElementById('memoryToggle').checked;
       const badge = document.getElementById('memoryBadge');
-      badge.textContent = on ? 'ON' : 'OFF (DEMO)';
+      badge.textContent = on ? 'Active' : 'Paused';
       badge.className = `text-xs font-bold px-2 py-0.5 rounded ${on ? 'bg-emerald-600 text-white' : 'bg-red-600 text-white'}`;
     }
 
@@ -778,16 +778,21 @@
       const ev = data.evaluation;
       document.getElementById('creditResult').innerHTML = `
         <div class="space-y-4">
-          <div class="flex items-center justify-between">
-            <span class="text-xs font-semibold text-stone-500">Shop: ${data.shop_id}</span>
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-semibold text-stone-500">${data.shop_type || data.shop_id}</span>
             <span class="px-2.5 py-1 text-xs font-bold rounded-full border ${badgeClass(ev.badge)}">${ev.decision}</span>
           </div>
           <div>
-            <div class="text-xs text-stone-500">Recommended Limit</div>
+            <div class="text-xs text-stone-500">${ev.limit_label || 'Suggested Comfort Limit'}</div>
             <div class="text-2xl font-bold">₹${Number(ev.recommended_cap_inr).toLocaleString('en-IN')}</div>
           </div>
+          ${ev.ai_tip ? `
+          <div class="bg-amber-50 border border-amber-200 rounded-lg p-3">
+            <div class="text-xs font-bold text-amber-900 mb-0.5">Smart Counter Tip</div>
+            <div class="text-xs text-amber-900">${ev.ai_tip}</div>
+          </div>` : ''}
           <div>
-            <div class="text-xs font-semibold text-stone-700 mb-1">Reasoning</div>
+            <div class="text-xs font-semibold text-stone-700 mb-1">Why this suggestion</div>
             <ul class="list-disc pl-5 text-sm space-y-1">${ev.reasons.map(r => `<li>${r}</li>`).join('')}</ul>
           </div>
           ${ev.preferences.length ? `
@@ -796,8 +801,8 @@
             <ul class="list-disc pl-4 text-xs text-emerald-800">${ev.preferences.map(p => `<li>${p}</li>`).join('')}</ul>
           </div>` : ''}
           <div>
-            <div class="text-xs font-semibold text-stone-700 mb-1">Geniffy Briefing Recalled</div>
-            <pre class="bg-stone-50 border border-stone-200 rounded-lg p-3 text-xs whitespace-pre-wrap">${data.recalled_memory || 'Skipped (Geniffy Memory is OFF)'}</pre>
+            <div class="text-xs font-semibold text-stone-700 mb-1">Geniffy Notes Recalled</div>
+            <pre class="bg-stone-50 border border-stone-200 rounded-lg p-3 text-xs whitespace-pre-wrap">${data.recalled_memory || 'Paused — Smart Memory is currently switched off.'}</pre>
           </div>
         </div>
       `;
@@ -825,21 +830,26 @@
       const ev = data.evaluation;
       document.getElementById('supplierResult').innerHTML = `
         <div class="space-y-4">
-          <div class="flex items-center justify-between">
-            <span class="text-xs font-semibold text-stone-500">Shop: ${data.shop_id}</span>
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-semibold text-stone-500">${data.shop_type || data.shop_id}</span>
             <span class="px-2.5 py-1 text-xs font-bold rounded-full border ${badgeClass(ev.badge)}">${ev.status}</span>
           </div>
+          ${ev.ai_tip ? `
+          <div class="bg-amber-50 border border-amber-200 rounded-lg p-3">
+            <div class="text-xs font-bold text-amber-900 mb-0.5">Smart Counter Tip</div>
+            <div class="text-xs text-amber-900">${ev.ai_tip}</div>
+          </div>` : ''}
           <div>
-            <div class="text-xs font-semibold text-stone-700 mb-1">Alerts</div>
+            <div class="text-xs font-semibold text-stone-700 mb-1">What to Watch For</div>
             <ul class="list-disc pl-5 text-sm space-y-1">${ev.alerts.map(a => `<li>${a}</li>`).join('')}</ul>
           </div>
           <div>
-            <div class="text-xs font-semibold text-stone-700 mb-1">Action Items</div>
+            <div class="text-xs font-semibold text-stone-700 mb-1">Suggested Next Step</div>
             <ul class="list-disc pl-5 text-sm space-y-1">${ev.action_items.map(a => `<li>${a}</li>`).join('')}</ul>
           </div>
           <div>
-            <div class="text-xs font-semibold text-stone-700 mb-1">Geniffy Briefing Recalled</div>
-            <pre class="bg-stone-50 border border-stone-200 rounded-lg p-3 text-xs whitespace-pre-wrap">${data.recalled_memory || 'Skipped (Geniffy Memory is OFF)'}</pre>
+            <div class="text-xs font-semibold text-stone-700 mb-1">Geniffy Notes Recalled</div>
+            <pre class="bg-stone-50 border border-stone-200 rounded-lg p-3 text-xs whitespace-pre-wrap">${data.recalled_memory || 'Paused — Smart Memory is currently switched off.'}</pre>
           </div>
         </div>
       `;

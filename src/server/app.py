@@ -13,6 +13,7 @@ import re
 from pathlib import Path
 from typing import Optional
 
+import httpx
 from dotenv import load_dotenv
 from fastapi import Cookie, FastAPI, Header, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
@@ -180,6 +181,63 @@ def _build_system_prompt_with_memory(
     )
 
 
+def _with_smart_copy(shop_profile: Optional[dict]) -> dict:
+    base = dict(shop_profile or shop_profiles.SHOP_PROFILES["grocery"])
+    copy_fields = shop_profiles.SMART_COPY.get(base.get("key", "grocery"), shop_profiles.SMART_COPY["grocery"])
+    for k, v in copy_fields.items():
+        base.setdefault(k, v)
+    return base
+
+
+def _generate_ai_brain_tip(system_prompt: Optional[str], fallback_tip: str) -> str:
+    """
+    Optional AI Brain: if GEMINI_API_KEY is set, ask Gemini for a warm, human-friendly
+    1-2 sentence counter tip using the <memory> notes. Otherwise return the smart domain tip.
+    """
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not api_key or not system_prompt:
+        return fallback_tip
+    model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    try:
+        res = httpx.post(
+            url,
+            params={"key": api_key},
+            json={
+                "systemInstruction": {"parts": [{"text": system_prompt}]},
+                "contents": [
+                    {
+                        "role": "user",
+                        "parts": [
+                            {
+                                "text": (
+                                    "Write one warm, practical, non-technical 1-2 sentence tip for the shop counter staff "
+                                    "using plain friendly wording (avoid ALL-CAPS jargon like CAP CREDIT or STATELESS)."
+                                )
+                            }
+                        ],
+                    }
+                ],
+                "generationConfig": {"maxOutputTokens": 110, "temperature": 0.4},
+            },
+            timeout=5.0,
+        )
+        if res.status_code == 200:
+            data = res.json()
+            text = (
+                data.get("candidates", [{}])[0]
+                .get("content", {})
+                .get("parts", [{}])[0]
+                .get("text", "")
+                .strip()
+            )
+            if text:
+                return text
+    except Exception as exc:
+        logger.debug("AI brain tip fallback used: %s", exc)
+    return fallback_tip
+
+
 def _evaluate_credit_from_memory(
     customer_name: str,
     amount_inr: float,
@@ -189,19 +247,20 @@ def _evaluate_credit_from_memory(
     shop_profile: Optional[dict] = None,
 ) -> dict:
     """
-    Evaluate credit request using recalled <memory> notes tailored to the shop type.
-    When use_memory is False (Geniffy OFF), returns a blind stateless approval.
+    Evaluate credit request using recalled <memory> notes and warm shop-specific UX wording.
     """
-    profile = shop_profile or shop_profiles.SHOP_PROFILES["grocery"]
+    profile = _with_smart_copy(shop_profile)
     if not use_memory:
         return {
-            "decision": "APPROVE (STATELESS)",
+            "decision": profile["stateless_badge"],
             "badge": "neutral",
+            "limit_label": profile["limit_label"],
             "recommended_cap_inr": amount_inr,
             "reasons": [
-                "Geniffy memory is OFF — no customer credit history or preferences were checked.",
-                f"Approving ₹{amount_inr:,.0f} blindly for {customer_name}.",
+                "Smart memory is paused, so past customer history and preferences were not checked.",
+                f"Showing full requested amount of ₹{amount_inr:,.0f} for {customer_name}.",
             ],
+            "ai_tip": f"Turn Smart Memory back on to check {customer_name}'s past payments before confirming.",
             "preferences": [],
             "memory_prompt": None,
         }
@@ -215,13 +274,15 @@ def _evaluate_credit_from_memory(
     lower = memory_notes.lower()
     if "nothing is known about this user yet" in lower:
         return {
-            "decision": "APPROVE WITH CAUTION",
+            "decision": profile["new_customer_badge"],
             "badge": "amber",
+            "limit_label": profile["limit_label"],
             "recommended_cap_inr": min(amount_inr, 1500.0),
             "reasons": [
-                f"No prior history found in Geniffy for {customer_name} ({profile['label']}).",
-                "Starter limit suggested until first on-time repayment is logged.",
+                f"No past notes saved yet for {customer_name} at your {profile['label']}.",
+                "Starting with a gentle ₹1,500 comfort limit helps build trust safely.",
             ],
+            "ai_tip": f"Welcome {customer_name}! Keep the first bill comfortable and log when they settle.",
             "preferences": [],
             "memory_prompt": prompt_preview,
         }
@@ -244,31 +305,39 @@ def _evaluate_credit_from_memory(
     reasons = []
     if late_signals and amount_inr > 1000:
         cap = 1000.0
-        decision = "CAP CREDIT"
+        decision = profile["cap_badge"]
         badge = "red"
-        reasons.append(f"Past late/overdue payment noted in Geniffy memory for {customer_name}.")
-        reasons.append(f"Recommended safe cap: ₹{cap:,.0f} (requested ₹{amount_inr:,.0f}).")
+        reasons.append(f"Earlier notes mention a late settlement for {customer_name}.")
+        reasons.append(f"Suggesting a comfortable ₹{cap:,.0f} limit instead of ₹{amount_inr:,.0f} right now.")
+        ai_tip = (
+            f"Politely keep {customer_name}'s open balance around ₹1,000 today or request a partial advance first."
+        )
     elif late_signals:
         cap = amount_inr
-        decision = "APPROVE (SMALL CAP)"
+        decision = profile["small_cap_badge"]
         badge = "amber"
-        reasons.append(f"Past late payment noted, but ₹{amount_inr:,.0f} is within ₹1,000 safe cap.")
+        reasons.append(f"An earlier payment was late, but ₹{amount_inr:,.0f} is within a comfortable ₹1,000 limit.")
+        ai_tip = f"₹{amount_inr:,.0f} is small enough to allow politely — just note a friendly due date."
     elif good_signals:
         cap = amount_inr
-        decision = "APPROVE"
+        decision = profile["trusted_badge"]
         badge = "green"
-        reasons.append(f"Reliable repayment history recalled for {customer_name}.")
+        reasons.append(f"{customer_name} has a reliable, on-time payment history in your shop memory.")
+        ai_tip = f"{customer_name} is a trusted regular — go ahead smoothly and keep their favorite options ready."
     else:
         cap = amount_inr
-        decision = "REVIEW & APPROVE"
+        decision = profile["review_badge"]
         badge = "amber"
-        reasons.append("Relevant history recalled from Geniffy — review notes below before proceeding.")
+        reasons.append("We found past shop notes for this customer — take a quick look below before proceeding.")
+        ai_tip = f"Review the recalled notes for {customer_name} so your counter service feels personal."
 
     return {
         "decision": decision,
         "badge": badge,
+        "limit_label": profile["limit_label"],
         "recommended_cap_inr": cap,
         "reasons": reasons,
+        "ai_tip": ai_tip,
         "preferences": preferences,
         "memory_prompt": prompt_preview,
     }
@@ -284,18 +353,18 @@ def _evaluate_supplier_from_memory(
     shop_profile: Optional[dict] = None,
 ) -> dict:
     """
-    Evaluate supplier PO using recalled <memory> notes tailored to the shop type.
-    When use_memory is False (Geniffy OFF), drafts PO without any warnings.
+    Evaluate supplier PO using recalled <memory> notes and warm shop-specific UX wording.
     """
-    profile = shop_profile or shop_profiles.SHOP_PROFILES["grocery"]
+    profile = _with_smart_copy(shop_profile)
     if not use_memory:
         return {
-            "status": "PO DRAFTED (BLIND)",
+            "status": profile["supplier_blind_badge"],
             "badge": "neutral",
             "alerts": [
-                f"Geniffy memory is OFF — past {profile['label']} vendor quality & delivery issues were NOT checked.",
+                f"Smart memory is paused — past {profile['label']} vendor quality and delivery notes were skipped.",
             ],
-            "action_items": [f"Send standard PO to {supplier_name} for {quantity} {item_name} ({delivery_day})."],
+            "action_items": [f"Drafting a standard order to {supplier_name} for {quantity} of {item_name} ({delivery_day})."],
+            "ai_tip": f"Turn Smart Memory on to check if {supplier_name} had any recent delivery quirks.",
             "memory_prompt": None,
         }
 
@@ -308,10 +377,11 @@ def _evaluate_supplier_from_memory(
     lower = memory_notes.lower()
     if "nothing is known about this user yet" in lower:
         return {
-            "status": "PO READY (NO HISTORY)",
+            "status": profile["supplier_new_badge"],
             "badge": "amber",
-            "alerts": [f"No prior delivery history in Geniffy for {supplier_name}."],
-            "action_items": [f"Send PO to {supplier_name} and log quality/quantity on arrival."],
+            "alerts": [f"First-time or unlogged vendor in Geniffy for {supplier_name}."],
+            "action_items": [f"Send the order to {supplier_name} and log how the {delivery_day} delivery arrives."],
+            "ai_tip": f"Since {supplier_name} has no past notes yet, do a quick spot-check when the order arrives.",
             "memory_prompt": prompt_preview,
         }
 
@@ -324,23 +394,26 @@ def _evaluate_supplier_from_memory(
     alerts = []
     action_items = []
     if has_risk:
-        status = "WARNING: VERIFY BEFORE ORDERING"
+        status = profile["supplier_warn_badge"]
         badge = "red"
-        alerts.append(f"Geniffy recalled past delivery/quality issues with {supplier_name}.")
+        alerts.append(f"Past shop notes mention quality or quantity issues with {supplier_name}.")
         if day_match:
-            alerts.append(f"Specific issue previously recorded on {delivery_day} deliveries.")
-        action_items.append("Inspect & verify quantity/quality on arrival before signing, or switch supplier.")
+            alerts.append(f"Heads up: previous issues were specifically logged on {delivery_day} deliveries.")
+        action_items.append(profile["supplier_warn_action"])
+        ai_tip = f"Before confirming {quantity} of {item_name} for {delivery_day}, keep a quick arrival check or backup vendor ready."
     else:
-        status = "SUPPLIER VERIFIED"
+        status = profile["supplier_ok_badge"]
         badge = "green"
-        alerts.append(f"No negative delivery issues recalled for {supplier_name}.")
-        action_items.append(f"Proceed with PO: {quantity} {item_name} for {delivery_day}.")
+        alerts.append(f"No delivery or quality complaints logged for {supplier_name}.")
+        action_items.append(f"Go ahead with the order: {quantity} of {item_name} for {delivery_day}.")
+        ai_tip = f"{supplier_name} looks dependable based on your shop's history."
 
     return {
         "status": status,
         "badge": badge,
         "alerts": alerts,
         "action_items": action_items,
+        "ai_tip": ai_tip,
         "memory_prompt": prompt_preview,
     }
 
@@ -558,6 +631,10 @@ async def check_credit(
         use_memory=payload.use_memory,
         shop_profile=profile,
     )
+    if payload.use_memory and evaluation.get("memory_prompt"):
+        evaluation["ai_tip"] = _generate_ai_brain_tip(
+            evaluation["memory_prompt"], evaluation.get("ai_tip", "")
+        )
     return {
         "shop_id": active_shop,
         "shop_type": profile["label"],
@@ -593,6 +670,10 @@ async def check_supplier(
         use_memory=payload.use_memory,
         shop_profile=profile,
     )
+    if payload.use_memory and evaluation.get("memory_prompt"):
+        evaluation["ai_tip"] = _generate_ai_brain_tip(
+            evaluation["memory_prompt"], evaluation.get("ai_tip", "")
+        )
     return {
         "shop_id": active_shop,
         "shop_type": profile["label"],

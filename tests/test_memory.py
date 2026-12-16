@@ -99,7 +99,7 @@ def test_simultaneous_multi_device_and_owner_gmail_permissions(isolated_db):
         json={"customer_name": "Ramesh", "amount_inr": 2500, "use_memory": False},
     )
     assert r1.status_code == 200 and r2.status_code == 200
-    assert r1.json()["evaluation"]["decision"] == "APPROVE (STATELESS)"
+    assert r1.json()["evaluation"]["decision"] == "Memory Paused · Standard Check"
 
     # Verify 2 active sessions exist simultaneously
     me = dev1.get("/api/auth/me").json()
@@ -317,7 +317,7 @@ def test_credit_fails_without_geniffy_and_caps_with_geniffy():
         memory_notes="",
         use_memory=False,
     )
-    assert off_res["decision"] == "APPROVE (STATELESS)"
+    assert off_res["decision"] == "Memory Paused · Standard Check"
     assert off_res["recommended_cap_inr"] == 2500
 
     on_res = _evaluate_credit_from_memory(
@@ -327,9 +327,23 @@ def test_credit_fails_without_geniffy_and_caps_with_geniffy():
         memory_notes="- Cleared ₹2,000 bill 14 days late. Prefers India Gate Basmati.",
         use_memory=True,
     )
-    assert on_res["decision"] == "CAP CREDIT"
+    assert on_res["decision"] == "Friendly Udhaar Limit"
+    assert on_res["limit_label"] == "Suggested Udhaar Comfort Limit"
+    assert on_res["ai_tip"]
     assert on_res["recommended_cap_inr"] == 1000.0
     assert any("India Gate Basmati" in p for p in on_res["preferences"])
+
+    from src.server import shop_profiles
+    tailor_res = _evaluate_credit_from_memory(
+        customer_name="Ananya",
+        amount_inr=3000,
+        items_note="Bridal blouse",
+        memory_notes="- Cleared ₹2,000 balance 14 days late.",
+        use_memory=True,
+        shop_profile=shop_profiles.detect_shop_profile("sharma_tailor"),
+    )
+    assert tailor_res["decision"] == "Take Advance First"
+    assert tailor_res["limit_label"] == "Suggested Advance Comfort Limit"
 
 
 def test_supplier_warns_with_geniffy_memory():
