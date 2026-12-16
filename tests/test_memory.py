@@ -177,7 +177,7 @@ def test_static_files_and_favicon_no_404(isolated_db):
     client = TestClient(app)
     home = client.get("/")
     assert home.status_code == 200
-    assert "/static/bg/kiranaguard-loop.mp4" not in home.text
+    assert '<video id="bgVideo"' not in home.text
 
     assert client.get("/static/favicon.svg").status_code == 200
     assert client.get("/favicon.ico").status_code == 200
