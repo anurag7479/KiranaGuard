@@ -116,14 +116,16 @@
         </div>
       </div>
 
-      <div class="flex flex-wrap items-center gap-3">
-        <!-- Shop / User Space Switcher -->
+      {% if current_user %}
+      <div class="flex flex-wrap items-center gap-2.5">
         <div class="flex items-center gap-1.5 bg-stone-100 px-2.5 py-1.5 rounded-lg border border-stone-200">
           <span class="text-xs text-stone-500">Shop:</span>
-          <input id="shopIdInput" type="text" value="{{ shop_id }}"
-            class="bg-transparent text-xs font-semibold w-28 focus:outline-none" />
-          <button onclick="switchShop()"
-            class="text-xs bg-stone-800 text-white px-2 py-0.5 rounded hover:bg-stone-700">Switch</button>
+          <span class="text-xs font-semibold">{{ shop_id }}</span>
+        </div>
+
+        <div class="flex items-center gap-1.5 bg-stone-100 px-2.5 py-1.5 rounded-lg border border-stone-200">
+          <span class="text-xs font-medium">{{ current_user.gmail }}</span>
+          <span class="text-[10px] uppercase font-bold px-1.5 py-0.5 rounded bg-emerald-700 text-white">{{ current_user.role }}</span>
         </div>
 
         <!-- Geniffy Memory ON/OFF Toggle for Demo -->
@@ -133,7 +135,16 @@
           <span id="memoryBadge"
             class="text-xs font-bold px-2 py-0.5 rounded bg-emerald-600 text-white">ON</span>
         </label>
+
+        <button onclick="logout()"
+          class="text-xs bg-stone-800 text-white px-3 py-1.5 rounded-lg hover:bg-stone-700">Sign Out</button>
       </div>
+      {% else %}
+      <div class="flex items-center gap-2">
+        <button onclick="openTermsModal()"
+          class="text-xs bg-stone-800 text-white px-3 py-1.5 rounded-lg hover:bg-stone-700">Terms & Conditions</button>
+      </div>
+      {% endif %}
     </div>
   </header>
 
@@ -144,8 +155,122 @@
     </div>
     {% endif %}
 
+    {% if not current_user %}
+    <!-- LOGIN / NEW USER REGISTRATION INTERFACE -->
+    <div class="max-w-md mx-auto mt-6 bg-white p-6 rounded-xl border border-stone-200 shadow-sm">
+      <div class="flex gap-2 mb-5">
+        <button id="authTabLogin" onclick="switchAuthMode('login')"
+          class="flex-1 py-2 rounded-lg text-sm font-semibold bg-emerald-700 text-white">
+          Sign In
+        </button>
+        <button id="authTabRegister" onclick="switchAuthMode('register')"
+          class="flex-1 py-2 rounded-lg text-sm font-semibold bg-stone-800 text-stone-300">
+          New User Sign Up
+        </button>
+      </div>
+
+      <!-- Sign In Form -->
+      <form id="loginForm" onsubmit="submitLogin(event)" class="space-y-3.5">
+        <div>
+          <label class="block text-xs font-medium text-stone-700 mb-1">Gmail Address</label>
+          <input id="loginGmail" type="email" required placeholder="you@gmail.com"
+            class="w-full px-3 py-2 border border-stone-300 rounded-lg text-sm" />
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-stone-700 mb-1">Password</label>
+          <input id="loginPassword" type="password" required placeholder="Enter your password"
+            class="w-full px-3 py-2 border border-stone-300 rounded-lg text-sm" />
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-stone-700 mb-1">Device Label (for multi-device tracking)</label>
+          <input id="loginDevice" type="text" placeholder="e.g., Counter PC or Sayan's Phone"
+            class="w-full px-3 py-2 border border-stone-300 rounded-lg text-sm" />
+        </div>
+        <button type="submit"
+          class="w-full bg-emerald-700 text-white font-semibold py-2.5 rounded-lg text-sm">
+          Sign In with Gmail
+        </button>
+        <p class="text-xs text-stone-500 text-center">
+          Use the same Gmail &amp; password across multiple devices at the same time.
+        </p>
+      </form>
+
+      <!-- New User Registration Form -->
+      <form id="registerForm" onsubmit="submitRegister(event)" class="hidden space-y-3">
+        <div>
+          <label class="block text-xs font-medium text-stone-700 mb-1">Full Name</label>
+          <input id="regName" type="text" required placeholder="e.g., Sayan Kundu"
+            class="w-full px-3 py-2 border border-stone-300 rounded-lg text-sm" />
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-stone-700 mb-1">Gmail Address</label>
+          <input id="regGmail" type="email" required placeholder="yourname@gmail.com"
+            class="w-full px-3 py-2 border border-stone-300 rounded-lg text-sm" />
+        </div>
+        <div class="grid grid-cols-2 gap-2.5">
+          <div>
+            <label class="block text-xs font-medium text-stone-700 mb-1">New Password (8+ chars)</label>
+            <input id="regPassword" type="password" minlength="8" required placeholder="Min 8 chars"
+              class="w-full px-3 py-2 border border-stone-300 rounded-lg text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-stone-700 mb-1">Confirm Password</label>
+            <input id="regPasswordConfirm" type="password" minlength="8" required placeholder="Repeat password"
+              class="w-full px-3 py-2 border border-stone-300 rounded-lg text-sm" />
+          </div>
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-stone-700 mb-1">Shop Space ID <span class="text-stone-500">(optional)</span></label>
+          <input id="regShopId" type="text" placeholder="Leave blank for new shop, or enter existing e.g. sharma_kirana"
+            class="w-full px-3 py-2 border border-stone-300 rounded-lg text-sm" />
+          <p class="text-[11px] text-stone-500 mt-1">Joining an existing shop requires the Shop Owner to approve your Gmail permission.</p>
+        </div>
+
+        <div class="bg-stone-50 border border-stone-200 rounded-lg p-3 space-y-2.5 text-xs">
+          <label class="flex items-start gap-2 cursor-pointer">
+            <input id="regGmailPerm" type="checkbox" required class="mt-0.5 accent-emerald-500" />
+            <span>
+              <strong>Gmail Permission Access:</strong> I grant KiranaGuard permission to verify and use my Gmail address for multi-device sign-in, shop access control, and counter audit logs.
+            </span>
+          </label>
+          <label class="flex items-start gap-2 cursor-pointer">
+            <input id="regTerms" type="checkbox" required class="mt-0.5 accent-emerald-500" />
+            <span>
+              I have read and agree to the
+              <button type="button" onclick="openTermsModal()" class="text-emerald-700 underline font-semibold">Terms &amp; Conditions</button>.
+            </span>
+          </label>
+        </div>
+
+        <button type="submit"
+          class="w-full bg-emerald-700 text-white font-semibold py-2.5 rounded-lg text-sm">
+          Create Account &amp; Grant Access
+        </button>
+      </form>
+    </div>
+
+    {% elif current_user.permission_status in ['pending', 'revoked'] %}
+    <!-- PENDING / REVOKED GMAIL ACCESS STATE -->
+    <div class="max-w-lg mx-auto mt-8 bg-white p-6 rounded-xl border border-stone-200 shadow-sm space-y-4">
+      <div class="text-xs font-bold uppercase tracking-wider text-amber-400">Gmail Access {{ current_user.permission_status }}</div>
+      <h2 class="text-xl font-bold">Waiting for Shop Owner Permission</h2>
+      <p class="text-sm text-stone-500">
+        You are signed in as <strong>{{ current_user.gmail }}</strong> for shop <code>{{ current_user.shop_id }}</code>.
+        {% if current_user.permission_status == 'pending' %}
+        Ask the shop owner to open <strong>4. Access, Devices &amp; Terms</strong> and approve your Gmail permission.
+        {% else %}
+        Your Gmail access to this shop has been revoked by the owner.
+        {% endif %}
+      </p>
+      <div class="flex gap-3">
+        <button onclick="location.reload()" class="px-4 py-2 bg-emerald-700 text-white text-sm font-semibold rounded-lg">Refresh Status</button>
+        <button onclick="logout()" class="px-4 py-2 bg-stone-800 text-white text-sm font-semibold rounded-lg">Sign Out</button>
+      </div>
+    </div>
+
+    {% else %}
     <!-- Navigation Tabs -->
-    <div class="flex gap-2 mb-6 border-b border-stone-200 pb-2">
+    <div class="flex flex-wrap gap-2 mb-6 border-b border-stone-200 pb-2">
       <button onclick="showTab('credit')" id="tab-credit"
         class="tab-btn px-4 py-2 rounded-lg text-sm font-semibold bg-emerald-700 text-white">
         1. Credit Check (Udhaar)
@@ -157,6 +282,10 @@
       <button onclick="showTab('memory'); loadMemoryView();" id="tab-memory"
         class="tab-btn px-4 py-2 rounded-lg text-sm font-semibold bg-white text-stone-700 border border-stone-200 hover:bg-stone-100">
         3. What Do You Remember?
+      </button>
+      <button onclick="showTab('access'); loadAccessView();" id="tab-access"
+        class="tab-btn px-4 py-2 rounded-lg text-sm font-semibold bg-white text-stone-700 border border-stone-200 hover:bg-stone-100">
+        4. Access, Devices &amp; Terms
       </button>
     </div>
 
@@ -317,9 +446,83 @@
       </div>
     </section>
 
+    <!-- TAB 4: ACCESS, DEVICES & TERMS -->
+    <section id="panel-access" class="hidden space-y-6">
+      <div class="grid md:grid-cols-2 gap-6">
+        <div class="bg-white p-5 rounded-xl border border-stone-200 shadow-sm space-y-4">
+          <div>
+            <h2 class="font-bold text-base mb-1">Multi-Device Simultaneous Access</h2>
+            <p class="text-xs text-stone-500">Open any of these links on your phone, tablet, or another computer on the same Wi-Fi and sign in with the same Gmail &amp; password.</p>
+          </div>
+          <div id="lanUrlsList" class="space-y-2">
+            {% for u in lan_urls %}
+            <div class="flex items-center justify-between gap-2 bg-stone-50 border border-stone-200 rounded-lg px-3 py-2">
+              <code class="text-xs">{{ u }}</code>
+              <button onclick="copyText('{{ u }}')" class="text-xs bg-stone-800 text-white px-2.5 py-1 rounded">Copy</button>
+            </div>
+            {% endfor %}
+          </div>
+
+          <hr class="border-stone-200" />
+
+          <div>
+            <h3 class="font-bold text-sm mb-2">Active Signed-In Devices</h3>
+            <div id="sessionsList" class="space-y-2 text-xs">Loading...</div>
+          </div>
+        </div>
+
+        <div class="bg-white p-5 rounded-xl border border-stone-200 shadow-sm space-y-4">
+          <div>
+            <h2 class="font-bold text-base mb-1">Gmail Permission Access Control</h2>
+            <p class="text-xs text-stone-500">
+              {% if current_user.role == 'owner' %}
+              As Shop Owner, grant, restrict to read-only, or revoke Gmail access for new users joining <code>{{ shop_id }}</code>.
+              {% else %}
+              Your Gmail access level: <strong>{{ current_user.permission_status }}</strong>. Only the shop owner can change member permissions.
+              {% endif %}
+            </p>
+          </div>
+          <div id="shopUsersList" class="space-y-2.5 text-xs">Loading...</div>
+
+          <hr class="border-stone-200" />
+
+          <div class="flex items-center justify-between">
+            <div>
+              <h3 class="font-bold text-sm">Terms &amp; Conditions</h3>
+              <p class="text-xs text-stone-500">Accepted version {{ current_user.terms_version or terms.version }}</p>
+            </div>
+            <button onclick="openTermsModal()" class="px-3 py-1.5 bg-stone-800 text-white text-xs font-semibold rounded-lg">View Terms</button>
+          </div>
+        </div>
+      </div>
+    </section>
+    {% endif %}
+
     <!-- Toast Notification -->
     <div id="toast" class="fixed bottom-5 right-5 hidden bg-stone-900 text-white text-xs px-4 py-2.5 rounded-lg shadow-lg"></div>
   </main>
+
+  <!-- Terms & Conditions Modal -->
+  <div id="termsModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4" style="background:rgba(2,14,10,.78);backdrop-filter:blur(8px)">
+    <div class="bg-white rounded-xl border border-stone-200 max-w-xl w-full max-h-[85vh] overflow-y-auto p-6 space-y-4">
+      <div class="flex items-start justify-between gap-4">
+        <div>
+          <h2 class="text-lg font-bold">{{ terms.title }}</h2>
+          <p class="text-xs text-stone-500">Version {{ terms.version }} · Effective {{ terms.effective_date }}</p>
+        </div>
+        <button onclick="closeTermsModal()" class="text-xs bg-stone-800 text-white px-2.5 py-1 rounded">Close</button>
+      </div>
+      <div class="space-y-3 text-xs leading-relaxed">
+        {% for sec in terms.sections %}
+        <div class="bg-stone-50 border border-stone-200 rounded-lg p-3">
+          <div class="font-bold text-stone-800 mb-1">{{ sec.heading }}</div>
+          <div class="text-stone-500">{{ sec.body }}</div>
+        </div>
+        {% endfor %}
+      </div>
+      <button onclick="closeTermsModal()" class="w-full bg-emerald-700 text-white font-semibold py-2 rounded-lg text-sm">Got it</button>
+    </div>
+  </div>
 
   <script>
     function showToast(msg, isError = false) {
@@ -327,6 +530,148 @@
       el.textContent = msg;
       el.className = `fixed bottom-5 right-5 text-xs px-4 py-2.5 rounded-lg shadow-lg ${isError ? 'bg-red-700 text-white' : 'bg-stone-900 text-white'}`;
       setTimeout(() => el.classList.add('hidden'), 3500);
+    }
+
+    function detectDeviceLabel() {
+      const ua = navigator.userAgent || '';
+      if (/Android/i.test(ua)) return 'Android Phone';
+      if (/iPhone|iPad/i.test(ua)) return 'iOS Device';
+      if (/Windows/i.test(ua)) return 'Windows Browser';
+      if (/Mac/i.test(ua)) return 'Mac Browser';
+      return 'Web Browser';
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+      const devInput = document.getElementById('loginDevice');
+      if (devInput && !devInput.value) devInput.value = detectDeviceLabel();
+    });
+
+    function openTermsModal() {
+      document.getElementById('termsModal').classList.remove('hidden');
+    }
+
+    function closeTermsModal() {
+      document.getElementById('termsModal').classList.add('hidden');
+    }
+
+    function switchAuthMode(mode) {
+      const isLogin = mode === 'login';
+      document.getElementById('loginForm').classList.toggle('hidden', !isLogin);
+      document.getElementById('registerForm').classList.toggle('hidden', isLogin);
+      document.getElementById('authTabLogin').className = isLogin
+        ? 'flex-1 py-2 rounded-lg text-sm font-semibold bg-emerald-700 text-white'
+        : 'flex-1 py-2 rounded-lg text-sm font-semibold bg-stone-800 text-stone-300';
+      document.getElementById('authTabRegister').className = !isLogin
+        ? 'flex-1 py-2 rounded-lg text-sm font-semibold bg-emerald-700 text-white'
+        : 'flex-1 py-2 rounded-lg text-sm font-semibold bg-stone-800 text-stone-300';
+    }
+
+    async function submitLogin(e) {
+      e.preventDefault();
+      const payload = {
+        gmail: document.getElementById('loginGmail').value.trim(),
+        password: document.getElementById('loginPassword').value,
+        device_name: document.getElementById('loginDevice').value.trim() || detectDeviceLabel()
+      };
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (!res.ok) return showToast(data.detail || 'Sign in failed', true);
+      location.reload();
+    }
+
+    async function submitRegister(e) {
+      e.preventDefault();
+      const pw = document.getElementById('regPassword').value;
+      const pw2 = document.getElementById('regPasswordConfirm').value;
+      if (pw !== pw2) return showToast('Passwords do not match', true);
+
+      const payload = {
+        full_name: document.getElementById('regName').value.trim(),
+        gmail: document.getElementById('regGmail').value.trim(),
+        password: pw,
+        shop_id: document.getElementById('regShopId').value.trim() || null,
+        grant_gmail_permission: document.getElementById('regGmailPerm').checked,
+        accept_terms: document.getElementById('regTerms').checked,
+        device_name: detectDeviceLabel()
+      };
+      const res = await fetch('/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (!res.ok) return showToast(data.detail || 'Registration failed', true);
+      location.reload();
+    }
+
+    async function logout() {
+      await fetch('/api/auth/logout', { method: 'POST' });
+      location.reload();
+    }
+
+    function copyText(txt) {
+      navigator.clipboard && navigator.clipboard.writeText(txt);
+      showToast(`Copied: ${txt}`);
+    }
+
+    async function loadAccessView() {
+      const res = await fetch('/api/auth/me');
+      const data = await res.json();
+      if (!res.ok) return showToast(data.detail || 'Failed to load access info', true);
+
+      const sessEl = document.getElementById('sessionsList');
+      sessEl.innerHTML = data.sessions.map(s => `
+        <div class="flex items-center justify-between gap-2 bg-stone-50 border border-stone-200 rounded-lg px-3 py-2">
+          <div>
+            <div class="font-semibold">${s.device_name} ${s.is_current ? '<span class="text-emerald-700">(This device)</span>' : ''}</div>
+            <div class="text-stone-500">IP: ${s.ip_address} · Last active: ${s.last_seen_at.slice(0, 19).replace('T', ' ')}</div>
+          </div>
+          ${!s.is_current ? `<button onclick="revokeSession('${s.token_prefix}')" class="text-red-400 font-semibold hover:underline">Revoke</button>` : ''}
+        </div>
+      `).join('');
+
+      const usersEl = document.getElementById('shopUsersList');
+      if (data.user.role !== 'owner') {
+        usersEl.innerHTML = `<div class="bg-stone-50 border border-stone-200 rounded-lg p-3">Signed in as <strong>${data.user.gmail}</strong> (${data.user.permission_status}).</div>`;
+        return;
+      }
+      usersEl.innerHTML = data.shop_users.map(u => `
+        <div class="flex flex-wrap items-center justify-between gap-2 bg-stone-50 border border-stone-200 rounded-lg p-3">
+          <div>
+            <div class="font-semibold">${u.full_name} <span class="text-stone-500">(${u.role})</span></div>
+            <div class="text-stone-500">${u.gmail}</div>
+          </div>
+          ${u.role === 'owner' ? '<span class="text-emerald-700 font-bold">Owner (Approved)</span>' : `
+          <select onchange="setGmailPermission('${u.gmail}', this.value)" class="px-2 py-1 rounded border border-stone-300 text-xs">
+            <option value="approved" ${u.permission_status === 'approved' ? 'selected' : ''}>Approved (Staff)</option>
+            <option value="read_only" ${u.permission_status === 'read_only' ? 'selected' : ''}>Read-Only</option>
+            <option value="pending" ${u.permission_status === 'pending' ? 'selected' : ''}>Pending</option>
+            <option value="revoked" ${u.permission_status === 'revoked' ? 'selected' : ''}>Revoked</option>
+          </select>`}
+        </div>
+      `).join('');
+    }
+
+    async function setGmailPermission(target_gmail, permission_status) {
+      const res = await fetch('/api/auth/permissions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ target_gmail, permission_status })
+      });
+      const data = await res.json();
+      if (!res.ok) return showToast(data.detail || 'Could not update permission', true);
+      showToast(`Updated ${target_gmail} → ${permission_status}`);
+    }
+
+    async function revokeSession(prefix) {
+      const res = await fetch(`/api/auth/sessions/${prefix}`, { method: 'DELETE' });
+      if (!res.ok) return showToast('Could not revoke device', true);
+      showToast('Device signed out');
+      loadAccessView();
     }
 
     function updateMemoryBadge() {
@@ -337,29 +682,17 @@
     }
 
     function showTab(tab) {
-      ['credit', 'supplier', 'memory'].forEach(t => {
-        document.getElementById(`panel-${t}`).classList.toggle('hidden', t !== tab);
+      ['credit', 'supplier', 'memory', 'access'].forEach(t => {
+        const panel = document.getElementById(`panel-${t}`);
         const btn = document.getElementById(`tab-${t}`);
+        if (!panel || !btn) return;
+        panel.classList.toggle('hidden', t !== tab);
         if (t === tab) {
           btn.className = 'tab-btn px-4 py-2 rounded-lg text-sm font-semibold bg-emerald-700 text-white';
         } else {
           btn.className = 'tab-btn px-4 py-2 rounded-lg text-sm font-semibold bg-white text-stone-700 border border-stone-200 hover:bg-stone-100';
         }
       });
-    }
-
-    async function switchShop() {
-      const shop_id = document.getElementById('shopIdInput').value.trim();
-      const res = await fetch('/api/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ shop_id })
-      });
-      if (!res.ok) {
-        const err = await res.json();
-        return showToast(err.detail || 'Invalid shop ID', true);
-      }
-      showToast(`Switched to shop space: user_${shop_id}`);
     }
 
     function badgeClass(badge) {

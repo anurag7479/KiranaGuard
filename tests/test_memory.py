@@ -1,5 +1,5 @@
 """
-Tests for KiranaGuard and Geniffy memory integration.
+Tests for KiranaGuard: multi-device Gmail auth, permissions, Terms & Conditions, and Geniffy memory.
 """
 
 import os
@@ -7,32 +7,150 @@ import uuid
 import pytest
 from fastapi.testclient import TestClient
 
+from src.server import auth
 from src.server.app import app, _evaluate_credit_from_memory, _evaluate_supplier_from_memory
 from src.memory import memory
 
 
-def test_homepage_and_stateless_credit_endpoint():
-    client = TestClient(app)
-    res = client.get("/")
-    assert res.status_code == 200
-    assert "KiranaGuard" in res.text
+@pytest.fixture()
+def isolated_db(tmp_path, monkeypatch):
+    db_file = tmp_path / "test_kg.db"
+    monkeypatch.setattr(auth, "DB_PATH", db_file)
+    auth.init_db()
+    return db_file
 
-    check_res = client.post(
-        "/api/credit/check",
+
+def test_registration_requires_gmail_permission_and_terms(isolated_db):
+    client = TestClient(app)
+
+    res_no_terms = client.post(
+        "/api/auth/register",
         json={
-            "customer_name": "Ramesh",
-            "amount_inr": 2500,
-            "items_note": "Rice",
-            "use_memory": False,
+            "full_name": "Sayan Kundu",
+            "gmail": "sayan.test@gmail.com",
+            "password": "Password123!",
+            "grant_gmail_permission": True,
+            "accept_terms": False,
         },
     )
-    assert check_res.status_code == 200
-    body = check_res.json()
-    assert body["evaluation"]["decision"] == "APPROVE (STATELESS)"
+    assert res_no_terms.status_code == 400
+    assert "Terms" in res_no_terms.json()["detail"]
+
+    res_no_perm = client.post(
+        "/api/auth/register",
+        json={
+            "full_name": "Sayan Kundu",
+            "gmail": "sayan.test@gmail.com",
+            "password": "Password123!",
+            "grant_gmail_permission": False,
+            "accept_terms": True,
+        },
+    )
+    assert res_no_perm.status_code == 400
+    assert "Gmail access permission" in res_no_perm.json()["detail"]
+
+
+def test_simultaneous_multi_device_and_owner_gmail_permissions(isolated_db):
+    # Unauthenticated credit check is blocked
+    anon = TestClient(app)
+    assert anon.get("/").status_code == 200
+    assert anon.post(
+        "/api/credit/check",
+        json={"customer_name": "Ramesh", "amount_inr": 2500, "use_memory": False},
+    ).status_code == 401
+
+    # Owner signs up on Device 1
+    dev1 = TestClient(app)
+    reg = dev1.post(
+        "/api/auth/register",
+        json={
+            "full_name": "Sayan Kundu",
+            "gmail": "owner.sayan@gmail.com",
+            "password": "StrongPassword99",
+            "shop_id": "sharma_kirana",
+            "grant_gmail_permission": True,
+            "accept_terms": True,
+            "device_name": "Counter PC",
+        },
+    )
+    assert reg.status_code == 200
+    assert reg.json()["user"]["role"] == "owner"
+    assert reg.json()["user"]["permission_status"] == "approved"
+
+    # Same user logs in simultaneously on Device 2 (Phone)
+    dev2 = TestClient(app)
+    login2 = dev2.post(
+        "/api/auth/login",
+        json={
+            "gmail": "owner.sayan@gmail.com",
+            "password": "StrongPassword99",
+            "device_name": "Phone Browser",
+        },
+    )
+    assert login2.status_code == 200
+
+    # Both devices can work at the same time
+    r1 = dev1.post(
+        "/api/credit/check",
+        json={"customer_name": "Ramesh", "amount_inr": 2500, "use_memory": False},
+    )
+    r2 = dev2.post(
+        "/api/credit/check",
+        json={"customer_name": "Ramesh", "amount_inr": 2500, "use_memory": False},
+    )
+    assert r1.status_code == 200 and r2.status_code == 200
+    assert r1.json()["evaluation"]["decision"] == "APPROVE (STATELESS)"
+
+    # Verify 2 active sessions exist simultaneously
+    me = dev1.get("/api/auth/me").json()
+    assert len(me["sessions"]) == 2
+
+    # New staff user signs up to join the same shop -> starts pending until owner grants Gmail access
+    staff_client = TestClient(app)
+    staff_reg = staff_client.post(
+        "/api/auth/register",
+        json={
+            "full_name": "Raju Helper",
+            "gmail": "raju.helper@gmail.com",
+            "password": "StaffPassword99",
+            "shop_id": "sharma_kirana",
+            "grant_gmail_permission": True,
+            "accept_terms": True,
+            "device_name": "Helper Phone",
+        },
+    )
+    assert staff_reg.status_code == 200
+    assert staff_reg.json()["user"]["permission_status"] == "pending"
+
+    # Staff is blocked until owner grants permission
+    blocked = staff_client.post(
+        "/api/credit/check",
+        json={"customer_name": "Ramesh", "amount_inr": 500, "use_memory": False},
+    )
+    assert blocked.status_code == 403
+
+    # Owner grants read_only Gmail permission to staff
+    perm = dev1.post(
+        "/api/auth/permissions",
+        json={"target_gmail": "raju.helper@gmail.com", "permission_status": "read_only"},
+    )
+    assert perm.status_code == 200
+    assert perm.json()["updated_user"]["permission_status"] == "read_only"
+
+    # Staff can now read/check credit, but cannot write/log outcomes while read_only
+    allowed_read = staff_client.post(
+        "/api/credit/check",
+        json={"customer_name": "Ramesh", "amount_inr": 500, "use_memory": False},
+    )
+    assert allowed_read.status_code == 200
+    blocked_write = staff_client.post(
+        "/api/log",
+        json={"category": "credit", "entity_name": "Ramesh", "outcome_text": "Paid on time"},
+    )
+    assert blocked_write.status_code == 403
 
 
 def test_credit_fails_without_geniffy_and_caps_with_geniffy():
-    # Geniffy OFF -> blind approval
     off_res = _evaluate_credit_from_memory(
         customer_name="Ramesh",
         amount_inr=2500,
@@ -43,7 +161,6 @@ def test_credit_fails_without_geniffy_and_caps_with_geniffy():
     assert off_res["decision"] == "APPROVE (STATELESS)"
     assert off_res["recommended_cap_inr"] == 2500
 
-    # Geniffy ON -> caps credit based on recalled late-payment memory
     on_res = _evaluate_credit_from_memory(
         customer_name="Ramesh",
         amount_inr=2500,

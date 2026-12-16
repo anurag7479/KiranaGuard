@@ -14,12 +14,14 @@ from pathlib import Path
 from typing import Optional
 
 from dotenv import load_dotenv
-from fastapi import Cookie, FastAPI, HTTPException, Request, Response
+from fastapi import Cookie, FastAPI, Header, HTTPException, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
 from src.memory import memory
+from src.server import auth
 
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR.parents[1] / ".env")
@@ -32,24 +34,81 @@ logger = logging.getLogger("kiranaguard.app")
 
 templates = Jinja2Templates(directory=str(BASE_DIR.parent / "app"))
 
-app = FastAPI(title="KiranaGuard", version="1.0.0")
+auth.init_db()
 
-# Simple server-side session store mapping session token -> shop_id
-# For local single-node demo, we also support signed-in shop_id cookie.
-DEFAULT_SHOP_ID = "sharma_kirana"
+app = FastAPI(title="KiranaGuard", version="1.1.0")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origin_regex=".*",
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
-def _resolve_shop_id(shop_id_cookie: Optional[str]) -> str:
-    if shop_id_cookie and re.fullmatch(r"[a-zA-Z0-9_-]{2,40}", shop_id_cookie):
-        return shop_id_cookie
-    return DEFAULT_SHOP_ID
+def _extract_token(kg_session: Optional[str], authorization: Optional[str]) -> Optional[str]:
+    if authorization and authorization.lower().startswith("bearer "):
+        return authorization.split(" ", 1)[1].strip()
+    return kg_session
+
+
+def _require_user(
+    kg_session: Optional[str],
+    authorization: Optional[str],
+    *,
+    write: bool = False,
+    owner_only: bool = False,
+) -> dict:
+    token = _extract_token(kg_session, authorization)
+    user = auth.get_session_user(token)
+    if not user:
+        raise HTTPException(status_code=401, detail="Please sign in with your Gmail and password.")
+    status = user["permission_status"]
+    if status == "pending":
+        raise HTTPException(
+            status_code=403,
+            detail=f"Gmail access for {user['gmail']} is pending approval from the owner of shop '{user['shop_id']}'.",
+        )
+    if status == "revoked":
+        raise HTTPException(
+            status_code=403,
+            detail=f"Gmail access for {user['gmail']} has been revoked by the shop owner.",
+        )
+    if write and status == "read_only":
+        raise HTTPException(
+            status_code=403,
+            detail="Your Gmail has read-only permission. You can view checks, but cannot save or delete logs.",
+        )
+    if owner_only and user["role"] != "owner":
+        raise HTTPException(
+            status_code=403,
+            detail="Only the shop owner can perform this action.",
+        )
+    return user
 
 
 # --- Request Models ---
 
 
-class LoginRequest(BaseModel):
-    shop_id: str = Field(..., min_length=2, max_length=40, pattern=r"^[a-zA-Z0-9_-]+$")
+class RegisterRequest(BaseModel):
+    full_name: str = Field(..., min_length=2, max_length=80)
+    gmail: str = Field(..., min_length=6, max_length=120)
+    password: str = Field(..., min_length=8, max_length=128)
+    shop_id: Optional[str] = Field(default=None, max_length=40)
+    grant_gmail_permission: bool = False
+    accept_terms: bool = False
+    device_name: str = Field(default="Browser Device", max_length=80)
+
+
+class GmailLoginRequest(BaseModel):
+    gmail: str = Field(..., min_length=6, max_length=120)
+    password: str = Field(..., min_length=1, max_length=128)
+    device_name: str = Field(default="Browser Device", max_length=80)
+
+
+class PermissionUpdateRequest(BaseModel):
+    target_gmail: str = Field(..., min_length=6, max_length=120)
+    permission_status: str = Field(..., pattern=r"^(approved|read_only|pending|revoked)$")
 
 
 class CreditCheckRequest(BaseModel):
@@ -245,38 +304,157 @@ def _evaluate_supplier_from_memory(
 # --- Routes ---
 
 
-@app.get("/", response_class=HTMLResponse)
-async def index(request: Request, shop_id: Optional[str] = Cookie(default=None)):
-    active_shop = _resolve_shop_id(shop_id)
-    return templates.TemplateResponse(
-        request=request,
-        name="index.html",
-        context={
-            "shop_id": active_shop,
-            "geniffy_configured": memory.is_configured(),
-        },
-    )
-
-
-@app.post("/api/login")
-async def login(payload: LoginRequest, response: Response):
-    clean = payload.shop_id.strip()
+def _set_session_cookie(response: Response, token: str) -> None:
     response.set_cookie(
-        key="shop_id",
-        value=clean,
+        key="kg_session",
+        value=token,
         httponly=True,
         samesite="lax",
         max_age=60 * 60 * 24 * 30,
     )
-    return {"shop_id": clean}
+
+
+@app.get("/", response_class=HTMLResponse)
+async def index(
+    request: Request,
+    kg_session: Optional[str] = Cookie(default=None),
+    authorization: Optional[str] = Header(default=None),
+):
+    token = _extract_token(kg_session, authorization)
+    user = auth.get_session_user(token)
+    port = request.url.port or 8000
+    return templates.TemplateResponse(
+        request=request,
+        name="index.html",
+        context={
+            "current_user": user,
+            "shop_id": user["shop_id"] if user else "",
+            "geniffy_configured": memory.is_configured(),
+            "terms": auth.TERMS_AND_CONDITIONS,
+            "lan_urls": auth.get_lan_urls(port=port),
+        },
+    )
+
+
+@app.get("/api/terms")
+async def get_terms():
+    return auth.TERMS_AND_CONDITIONS
+
+
+@app.post("/api/auth/register")
+async def register(payload: RegisterRequest, request: Request, response: Response):
+    try:
+        user = auth.register_user(
+            full_name=payload.full_name,
+            gmail=payload.gmail,
+            password=payload.password,
+            shop_id=payload.shop_id,
+            grant_gmail_permission=payload.grant_gmail_permission,
+            accept_terms=payload.accept_terms,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    client_ip = request.client.host if request.client else ""
+    token = auth.create_session(user["id"], payload.device_name, client_ip)
+    _set_session_cookie(response, token)
+    return {
+        "user": user,
+        "session_token": token,
+        "lan_urls": auth.get_lan_urls(port=request.url.port or 8000),
+    }
+
+
+@app.post("/api/auth/login")
+async def login(payload: GmailLoginRequest, request: Request, response: Response):
+    try:
+        user = auth.authenticate_user(payload.gmail, payload.password)
+    except ValueError as exc:
+        raise HTTPException(status_code=401, detail=str(exc))
+
+    client_ip = request.client.host if request.client else ""
+    token = auth.create_session(user["id"], payload.device_name, client_ip)
+    _set_session_cookie(response, token)
+    return {
+        "user": user,
+        "session_token": token,
+        "lan_urls": auth.get_lan_urls(port=request.url.port or 8000),
+    }
+
+
+@app.post("/api/auth/logout")
+async def logout(
+    response: Response,
+    kg_session: Optional[str] = Cookie(default=None),
+    authorization: Optional[str] = Header(default=None),
+):
+    token = _extract_token(kg_session, authorization)
+    if token:
+        auth.revoke_session(token)
+    response.delete_cookie("kg_session")
+    return {"status": "signed_out"}
+
+
+@app.get("/api/auth/me")
+async def get_me(
+    request: Request,
+    kg_session: Optional[str] = Cookie(default=None),
+    authorization: Optional[str] = Header(default=None),
+):
+    token = _extract_token(kg_session, authorization)
+    user = auth.get_session_user(token)
+    if not user:
+        raise HTTPException(status_code=401, detail="Not signed in.")
+    sessions = auth.list_user_sessions(user["id"], token)
+    shop_users = auth.list_shop_users(user["shop_id"]) if user["role"] == "owner" else []
+    return {
+        "user": user,
+        "sessions": sessions,
+        "shop_users": shop_users,
+        "lan_urls": auth.get_lan_urls(port=request.url.port or 8000),
+    }
+
+
+@app.post("/api/auth/permissions")
+async def update_gmail_permission(
+    payload: PermissionUpdateRequest,
+    kg_session: Optional[str] = Cookie(default=None),
+    authorization: Optional[str] = Header(default=None),
+):
+    user = _require_user(kg_session, authorization, owner_only=True)
+    try:
+        updated = auth.set_gmail_permission(user, payload.target_gmail, payload.permission_status)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"updated_user": updated}
+
+
+@app.delete("/api/auth/sessions/{token_prefix}")
+async def revoke_device_session(
+    token_prefix: str,
+    kg_session: Optional[str] = Cookie(default=None),
+    authorization: Optional[str] = Header(default=None),
+):
+    token = _extract_token(kg_session, authorization)
+    user = auth.get_session_user(token)
+    if not user:
+        raise HTTPException(status_code=401, detail="Not signed in.")
+    ok = auth.revoke_user_session_by_prefix(user["id"], token_prefix)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Device session not found.")
+    return {"status": "revoked", "token_prefix": token_prefix}
 
 
 @app.post("/api/credit/check")
 async def check_credit(
     payload: CreditCheckRequest,
-    shop_id: Optional[str] = Cookie(default=None),
+    kg_session: Optional[str] = Cookie(default=None),
+    authorization: Optional[str] = Header(default=None),
 ):
-    active_shop = _resolve_shop_id(shop_id)
+    user = _require_user(kg_session, authorization)
+    active_shop = user["shop_id"]
     recalled = ""
     if payload.use_memory:
         cue = f"Customer {payload.customer_name} credit repayment history brand preferences {payload.items_note}"
@@ -303,9 +481,11 @@ async def check_credit(
 @app.post("/api/supplier/check")
 async def check_supplier(
     payload: SupplierCheckRequest,
-    shop_id: Optional[str] = Cookie(default=None),
+    kg_session: Optional[str] = Cookie(default=None),
+    authorization: Optional[str] = Header(default=None),
 ):
-    active_shop = _resolve_shop_id(shop_id)
+    user = _require_user(kg_session, authorization)
+    active_shop = user["shop_id"]
     recalled = ""
     if payload.use_memory:
         cue = f"Supplier {payload.supplier_name} {payload.item_name} {payload.delivery_day} delivery shortage quality"
@@ -333,14 +513,16 @@ async def check_supplier(
 @app.post("/api/log")
 async def log_outcome(
     payload: LogOutcomeRequest,
-    shop_id: Optional[str] = Cookie(default=None),
+    kg_session: Optional[str] = Cookie(default=None),
+    authorization: Optional[str] = Header(default=None),
 ):
-    active_shop = _resolve_shop_id(shop_id)
+    user = _require_user(kg_session, authorization, write=True)
+    active_shop = user["shop_id"]
     if payload.category == "credit":
-        note = f"Customer {payload.entity_name} (udhaar/credit log): {payload.outcome_text}"
+        note = f"Customer {payload.entity_name} (udhaar/credit log by {user['gmail']}): {payload.outcome_text}"
         title = f"Credit log: {payload.entity_name}"
     else:
-        note = f"Supplier {payload.entity_name} (delivery/PO log): {payload.outcome_text}"
+        note = f"Supplier {payload.entity_name} (delivery/PO log by {user['gmail']}): {payload.outcome_text}"
         title = f"Supplier log: {payload.entity_name}"
 
     try:
@@ -354,9 +536,11 @@ async def log_outcome(
 @app.get("/api/memory")
 async def get_memory(
     q: str = "What do you remember about customers, credit history, and suppliers?",
-    shop_id: Optional[str] = Cookie(default=None),
+    kg_session: Optional[str] = Cookie(default=None),
+    authorization: Optional[str] = Header(default=None),
 ):
-    active_shop = _resolve_shop_id(shop_id)
+    user = _require_user(kg_session, authorization)
+    active_shop = user["shop_id"]
     try:
         data = memory.inspect_memory(active_shop, question=q)
     except RuntimeError as exc:
@@ -367,9 +551,11 @@ async def get_memory(
 @app.post("/api/memory/correct")
 async def correct_memory_endpoint(
     payload: CorrectMemoryRequest,
-    shop_id: Optional[str] = Cookie(default=None),
+    kg_session: Optional[str] = Cookie(default=None),
+    authorization: Optional[str] = Header(default=None),
 ):
-    active_shop = _resolve_shop_id(shop_id)
+    user = _require_user(kg_session, authorization, write=True)
+    active_shop = user["shop_id"]
     try:
         res = memory.correct_memory(active_shop, payload.memory_id, payload.new_text)
     except RuntimeError as exc:
@@ -380,9 +566,11 @@ async def correct_memory_endpoint(
 @app.delete("/api/memory/{memory_id}")
 async def delete_memory_endpoint(
     memory_id: int,
-    shop_id: Optional[str] = Cookie(default=None),
+    kg_session: Optional[str] = Cookie(default=None),
+    authorization: Optional[str] = Header(default=None),
 ):
-    active_shop = _resolve_shop_id(shop_id)
+    user = _require_user(kg_session, authorization, write=True)
+    active_shop = user["shop_id"]
     try:
         memory.delete_memory(active_shop, memory_id)
     except RuntimeError as exc:
@@ -391,8 +579,12 @@ async def delete_memory_endpoint(
 
 
 @app.post("/api/memory/forget")
-async def forget_memory_endpoint(shop_id: Optional[str] = Cookie(default=None)):
-    active_shop = _resolve_shop_id(shop_id)
+async def forget_memory_endpoint(
+    kg_session: Optional[str] = Cookie(default=None),
+    authorization: Optional[str] = Header(default=None),
+):
+    user = _require_user(kg_session, authorization, write=True, owner_only=True)
+    active_shop = user["shop_id"]
     try:
         memory.forget(active_shop)
     except RuntimeError as exc:
