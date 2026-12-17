@@ -60,6 +60,12 @@ UI_TRANSLATIONS: dict[str, dict[str, str]] = {
         "what_to_watch": "What to Watch For",
         "next_step": "Suggested Next Step",
         "qty": "Qty",
+        "credit_limit_banner": "AI Credit Limit",
+        "requested_bill": "Requested Purchase",
+        "approved_ratio": "Limit Ratio",
+        "purchase_factor_label": "Purchase Factor",
+        "ai_engine_label": "Decision Engine",
+        "waiting_credit_hint": "Enter customer, purchase amount & item below — the AI Brain will calculate a tailored Credit Limit.",
     },
     "bn": {
         "sign_in": "সাইন ইন",
@@ -108,6 +114,12 @@ UI_TRANSLATIONS: dict[str, dict[str, str]] = {
         "what_to_watch": "কী লক্ষ্য রাখবেন",
         "next_step": "পরবর্তী পদক্ষেপ",
         "qty": "পরিমাণ",
+        "credit_limit_banner": "এআই ক্রেডিট লিমিট",
+        "requested_bill": "চাওয়া বাকি/বিল",
+        "approved_ratio": "লিমিট অনুপাত",
+        "purchase_factor_label": "ক্রয়ের ধরন",
+        "ai_engine_label": "সিদ্ধান্ত ইঞ্জিন",
+        "waiting_credit_hint": "নিচে গ্রাহক, টাকার পরিমাণ ও পণ্যের বিবরণ দিন — AI Brain কেনাকাটা অনুযায়ী ক্রেডিট লিমিট ঠিক করবে।",
     },
     "hi": {
         "sign_in": "साइन इन",
@@ -156,6 +168,12 @@ UI_TRANSLATIONS: dict[str, dict[str, str]] = {
         "what_to_watch": "किस बात का ध्यान रखें",
         "next_step": "सुझाया गया अगला कदम",
         "qty": "मात्रा",
+        "credit_limit_banner": "AI क्रेडिट लिमिट",
+        "requested_bill": "मांगी गई उधार राशि",
+        "approved_ratio": "लिमिट अनुपात",
+        "purchase_factor_label": "खरीद का प्रकार",
+        "ai_engine_label": "निर्णय इंजन",
+        "waiting_credit_hint": "नीचे ग्राहक, राशि और सामान की जानकारी भरें — AI Brain खरीद के हिसाब से क्रेडिट लिमिट तय करेगा।",
     },
 }
 
@@ -163,6 +181,9 @@ UI_TRANSLATIONS: dict[str, dict[str, str]] = {
 def localize_credit_eval(ev: dict[str, Any], lang: str, customer_name: str, amount_inr: float) -> dict[str, Any]:
     """Localize credit evaluation outcome messages for Bengali ('bn') and Hindi ('hi')."""
     if lang not in ("bn", "hi"):
+        return ev
+    if ev.get("ai_brain_used") and ev.get("ai_brain_lang") == lang:
+        ev["limit_label"] = "প্রস্তাবিত নিরাপদ সীমা" if lang == "bn" else "सुझाई गई सुरक्षित सीमा"
         return ev
     badge = ev.get("badge")
     cap = ev.get("recommended_cap_inr", amount_inr)

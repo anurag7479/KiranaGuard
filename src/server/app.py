@@ -7,6 +7,7 @@ GENIFFY_API_KEY never leaves the server.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -245,6 +246,143 @@ def _generate_ai_brain_tip(system_prompt: Optional[str], fallback_tip: str, lang
     return fallback_tip
 
 
+_SHOP_BASE_LIMITS: dict[str, float] = {
+    "jewellery": 8000.0,
+    "furniture": 6000.0,
+    "wholesaler": 4500.0,
+    "supermarket": 4000.0,
+    "departmentstore": 4000.0,
+    "paint": 3500.0,
+    "tailor_boutique": 3500.0,
+    "telecom": 3000.0,
+    "bedding": 2500.0,
+    "grocery": 1800.0,
+    "bookshop": 1200.0,
+    "stationery": 1200.0,
+    "toyshop": 1200.0,
+    "confectionery": 1000.0,
+    "vegetable": 800.0,
+    "cafe": 800.0,
+    "kiosk": 700.0,
+    "cybercafe": 700.0,
+    "xerox": 600.0,
+    "generic_brand": 2000.0,
+}
+
+_HIGH_TICKET_KWS = (
+    "gold", "silver", "diamond", "ring", "necklace", "bangle", "chain", "22k", "18k",
+    "bridal", "lehenga", "sherwani", "suit", "silk", "blouse", "sofa", "bed", "wardrobe",
+    "mattress", "table", "chair", "phone", "mobile", "laptop", "printer", "router",
+    "20l", "15l", "bucket", "drum", "gallon", "bulk", "carton", "bag", "sack", "quintal",
+    "monthly", "ration", "festival", "wedding", "event", "catering", "contractor", "apex",
+    "primer", "emulsion", "cement", "wholesale",
+)
+
+_PERISHABLE_SMALL_KWS = (
+    "milk", "bread", "egg", "curd", "paneer", "tea", "coffee", "snack", "pastry",
+    "cake", "candy", "chocolate", "chips", "soda", "vegetable", "fruit", "tomato",
+    "onion", "xerox", "print", "photocopy", "scan", "recharge", "pen", "pencil", "toy",
+)
+
+
+def _round_limit(val: float, minimum: float = 200.0) -> float:
+    step = 50.0 if val < 1000.0 else 100.0
+    rounded = round(val / step) * step
+    return float(max(minimum, rounded))
+
+
+def _classify_purchase(items_note: str) -> tuple[float, str]:
+    text = (items_note or "").lower()
+    if any(kw in text for kw in _HIGH_TICKET_KWS):
+        return 1.35, "High-Value / Bulk Purchase"
+    if any(kw in text for kw in _PERISHABLE_SMALL_KWS):
+        return 0.65, "Daily / Perishable Counter Item"
+    return 1.0, "Standard Purchase"
+
+
+def _apply_ai_brain_credit(
+    evaluation: dict,
+    customer_name: str,
+    amount_inr: float,
+    items_note: str,
+    shop_profile: dict,
+    lang: str = "en",
+) -> dict:
+    """
+    If GEMINI_API_KEY is configured, let the AI Brain dynamically adjust the
+    Credit Limit (recommended_cap_inr), risk badge, reasons, and counter tip
+    based on the specific purchase items, shop domain, and Geniffy memory.
+    """
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    system_prompt = evaluation.get("memory_prompt")
+    if not api_key or not system_prompt:
+        return evaluation
+
+    lang_label = i18n.LANGUAGE_NAMES.get(lang, "English")
+    model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    prompt = (
+        f"Decide a smart INR credit limit for {customer_name} at this {shop_profile.get('label', 'shop')}.\n"
+        f"Requested purchase: ₹{amount_inr:,.0f} for '{items_note or 'general items'}'.\n"
+        f"Baseline rule limit: ₹{evaluation['recommended_cap_inr']:,.0f} ({evaluation.get('purchase_factor', 'Standard Purchase')}).\n"
+        "Vary the credit limit intelligently for this specific purchase type, amount, and the <memory> history "
+        "(do NOT return a flat ₹1,000 for everything).\n"
+        f"Respond ONLY with valid JSON written in {lang_label} for all text values:\n"
+        '{"recommended_cap_inr": <number>, "badge": "green"|"amber"|"red", '
+        '"decision": "<short 2-5 word label>", "reasons": ["<reason 1>", "<reason 2>"], '
+        '"ai_tip": "<warm 1-2 sentence counter tip>"}'
+    )
+    try:
+        res = httpx.post(
+            url,
+            params={"key": api_key},
+            json={
+                "systemInstruction": {"parts": [{"text": system_prompt}]},
+                "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                "generationConfig": {
+                    "maxOutputTokens": 260,
+                    "temperature": 0.35,
+                    "responseMimeType": "application/json",
+                },
+            },
+            timeout=7.0,
+        )
+        if res.status_code == 200:
+            raw = (
+                res.json()
+                .get("candidates", [{}])[0]
+                .get("content", {})
+                .get("parts", [{}])[0]
+                .get("text", "")
+                .strip()
+            )
+            parsed = json.loads(raw)
+            cap = float(parsed.get("recommended_cap_inr", evaluation["recommended_cap_inr"]))
+            cap = max(100.0, min(cap, max(amount_inr * 2.0, 100000.0)))
+            cap = _round_limit(cap, minimum=100.0)
+            badge = parsed.get("badge", evaluation["badge"])
+            if badge not in ("green", "amber", "red"):
+                badge = evaluation["badge"]
+            reasons = [str(r).strip() for r in (parsed.get("reasons") or []) if str(r).strip()][:3]
+            decision = str(parsed.get("decision") or "").strip()
+            ai_tip = str(parsed.get("ai_tip") or "").strip()
+
+            evaluation["recommended_cap_inr"] = cap
+            evaluation["badge"] = badge
+            if decision:
+                evaluation["decision"] = decision
+            if reasons:
+                evaluation["reasons"] = reasons
+            if ai_tip:
+                evaluation["ai_tip"] = ai_tip
+            evaluation["ai_brain_used"] = True
+            evaluation["ai_brain_lang"] = lang
+            evaluation["ai_engine"] = "Gemini AI Brain + Geniffy Memory"
+    except Exception as exc:
+        logger.debug("Gemini credit decision fallback used: %s", exc)
+    return evaluation
+
+
 def _evaluate_credit_from_memory(
     customer_name: str,
     amount_inr: float,
@@ -254,15 +392,24 @@ def _evaluate_credit_from_memory(
     shop_profile: Optional[dict] = None,
 ) -> dict:
     """
-    Evaluate credit request using recalled <memory> notes and warm shop-specific UX wording.
+    Evaluate credit request using recalled <memory> notes, purchase item category,
+    shop profile scale, and payment severity so Credit Limit adapts dynamically.
     """
     profile = _with_smart_copy(shop_profile)
+    shop_key = profile.get("key", "grocery")
+    shop_base = _SHOP_BASE_LIMITS.get(shop_key, 2000.0)
+    shop_floor = max(300.0, round(shop_base * 0.25 / 100.0) * 100.0)
+    purchase_mult, purchase_factor = _classify_purchase(items_note)
+
     if not use_memory:
         return {
             "decision": profile["stateless_badge"],
             "badge": "neutral",
             "limit_label": profile["limit_label"],
-            "recommended_cap_inr": amount_inr,
+            "recommended_cap_inr": float(amount_inr),
+            "requested_amount_inr": float(amount_inr),
+            "purchase_factor": purchase_factor,
+            "ai_engine": "Memory Paused",
             "reasons": [
                 "Smart memory is paused, so past customer history and preferences were not checked.",
                 f"Showing full requested amount of ₹{amount_inr:,.0f} for {customer_name}.",
@@ -280,21 +427,29 @@ def _evaluate_credit_from_memory(
 
     lower = memory_notes.lower()
     if "nothing is known about this user yet" in lower:
+        starter_cap = _round_limit(shop_base * purchase_mult, minimum=shop_floor)
         return {
             "decision": profile["new_customer_badge"],
             "badge": "amber",
             "limit_label": profile["limit_label"],
-            "recommended_cap_inr": min(amount_inr, 1500.0),
+            "recommended_cap_inr": starter_cap,
+            "requested_amount_inr": float(amount_inr),
+            "purchase_factor": purchase_factor,
+            "ai_engine": "Smart Shop AI Rules",
             "reasons": [
                 f"No past notes saved yet for {customer_name} at your {profile['label']}.",
-                "Starting with a gentle ₹1,500 comfort limit helps build trust safely.",
+                f"For {purchase_factor.lower()}, starter limit is set to ₹{starter_cap:,.0f} to build trust safely.",
             ],
-            "ai_tip": f"Welcome {customer_name}! Keep the first bill comfortable and log when they settle.",
+            "ai_tip": f"Welcome {customer_name}! Keep the first bill within ₹{starter_cap:,.0f} and log when they settle.",
             "preferences": [],
             "memory_prompt": prompt_preview,
         }
 
-    late_signals = any(
+    severe_signals = any(
+        kw in lower for kw in ["default", "never paid", "bounced", "dispute", "30 days", "60 days", "months late"]
+    )
+    minor_delay_match = re.search(r"\b([1-5])\s*days?\s*late\b", lower)
+    late_signals = severe_signals or any(
         kw in lower for kw in ["late", "overdue", "delayed", "default", "unpaid", "pending", "missed"]
     )
     good_signals = any(
@@ -310,39 +465,67 @@ def _evaluate_credit_from_memory(
             preferences.append(line.strip(" -•"))
 
     reasons = []
-    if late_signals and amount_inr > 1000:
-        cap = 1000.0
-        decision = profile["cap_badge"]
-        badge = "red"
-        reasons.append(f"Earlier notes mention a late settlement for {customer_name}.")
-        reasons.append(f"Suggesting a comfortable ₹{cap:,.0f} limit instead of ₹{amount_inr:,.0f} right now.")
-        ai_tip = (
-            f"Politely keep {customer_name}'s open balance around ₹1,000 today or request a partial advance first."
+    if late_signals:
+        if severe_signals:
+            late_ratio = 0.25
+        elif minor_delay_match:
+            late_ratio = 0.65
+        else:
+            late_ratio = 0.40
+
+        dynamic_cap = _round_limit(
+            amount_inr * late_ratio * purchase_mult,
+            minimum=max(200.0, _round_limit(shop_floor * purchase_mult, minimum=200.0)),
         )
-    elif late_signals:
-        cap = amount_inr
-        decision = profile["small_cap_badge"]
-        badge = "amber"
-        reasons.append(f"An earlier payment was late, but ₹{amount_inr:,.0f} is within a comfortable ₹1,000 limit.")
-        ai_tip = f"₹{amount_inr:,.0f} is small enough to allow politely — just note a friendly due date."
+        if amount_inr > dynamic_cap:
+            cap = dynamic_cap
+            decision = profile["cap_badge"]
+            badge = "red"
+            reasons.append(f"Earlier notes mention a late settlement for {customer_name}.")
+            reasons.append(
+                f"Adjusted to ₹{cap:,.0f} (vs ₹{amount_inr:,.0f}) based on {purchase_factor.lower()} & {profile['label']} risk rules."
+            )
+            ai_tip = (
+                f"Politely keep {customer_name}'s open balance around ₹{cap:,.0f} today or request a partial advance first."
+            )
+        else:
+            cap = dynamic_cap
+            decision = profile["small_cap_badge"]
+            badge = "amber"
+            reasons.append(
+                f"An earlier payment was late, but ₹{amount_inr:,.0f} fits safely inside the ₹{cap:,.0f} AI limit for {purchase_factor.lower()}."
+            )
+            ai_tip = f"₹{amount_inr:,.0f} is within today's ₹{cap:,.0f} comfort limit — note a friendly due date."
     elif good_signals:
-        cap = amount_inr
+        trusted_base = max(amount_inr * (1.25 if purchase_mult >= 1.0 else 1.0), shop_base * 1.5 * purchase_mult)
+        cap = _round_limit(trusted_base, minimum=shop_base)
         decision = profile["trusted_badge"]
         badge = "green"
         reasons.append(f"{customer_name} has a reliable, on-time payment history in your shop memory.")
-        ai_tip = f"{customer_name} is a trusted regular — go ahead smoothly and keep their favorite options ready."
+        reasons.append(
+            f"Approved full ₹{amount_inr:,.0f} bill with an expanded ₹{cap:,.0f} Credit Limit for {purchase_factor.lower()}."
+        )
+        ai_tip = f"{customer_name} is a trusted regular — approve smoothly (limit ₹{cap:,.0f}) and keep their favorite options ready."
     else:
-        cap = amount_inr
+        comfort_cap = _round_limit(
+            max(amount_inr * (1.1 if purchase_mult >= 1.0 else 0.85), shop_base * purchase_mult),
+            minimum=shop_floor,
+        )
+        cap = comfort_cap
         decision = profile["review_badge"]
         badge = "amber"
         reasons.append("We found past shop notes for this customer — take a quick look below before proceeding.")
-        ai_tip = f"Review the recalled notes for {customer_name} so your counter service feels personal."
+        reasons.append(f"AI Limit set to ₹{cap:,.0f} for {purchase_factor.lower()} at {profile['label']}.")
+        ai_tip = f"Review the recalled notes for {customer_name} so your counter service stays within ₹{cap:,.0f}."
 
     return {
         "decision": decision,
         "badge": badge,
         "limit_label": profile["limit_label"],
-        "recommended_cap_inr": cap,
+        "recommended_cap_inr": float(cap),
+        "requested_amount_inr": float(amount_inr),
+        "purchase_factor": purchase_factor,
+        "ai_engine": "Smart Shop AI Rules",
         "reasons": reasons,
         "ai_tip": ai_tip,
         "preferences": preferences,
@@ -663,8 +846,17 @@ async def check_credit(
         shop_profile=profile,
     )
     user_lang = user.get("language", "en")
-    evaluation = i18n.localize_credit_eval(evaluation, user_lang, payload.customer_name, payload.amount_inr)
     if payload.use_memory and evaluation.get("memory_prompt"):
+        evaluation = _apply_ai_brain_credit(
+            evaluation,
+            customer_name=payload.customer_name,
+            amount_inr=payload.amount_inr,
+            items_note=payload.items_note,
+            shop_profile=profile,
+            lang=user_lang,
+        )
+    evaluation = i18n.localize_credit_eval(evaluation, user_lang, payload.customer_name, payload.amount_inr)
+    if payload.use_memory and evaluation.get("memory_prompt") and not evaluation.get("ai_brain_used"):
         evaluation["ai_tip"] = _generate_ai_brain_tip(
             evaluation["memory_prompt"], evaluation.get("ai_tip", ""), lang=user_lang
         )

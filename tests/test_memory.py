@@ -603,6 +603,119 @@ def test_trilingual_support_en_bn_hi(isolated_db, monkeypatch):
     assert any(0x0900 <= ord(ch) <= 0x097F for ch in sup_hi.json()["evaluation"]["status"])
 
 
+def test_dynamic_credit_limits_and_ai_brain_screen(isolated_db, monkeypatch):
+    from src.server import shop_profiles
+
+    late_notes = "- Paid ₹2,000 bill 14 days late last month."
+    grocery_prof = shop_profiles.detect_shop_profile("sharma_grocery")
+    jewellery_prof = shop_profiles.detect_shop_profile("royal_jwellery")
+
+    # Different purchases produce different credit limits (not stuck at 1000)
+    perishable = _evaluate_credit_from_memory(
+        customer_name="Ramesh",
+        amount_inr=2500,
+        items_note="Milk and bread",
+        memory_notes=late_notes,
+        use_memory=True,
+        shop_profile=grocery_prof,
+    )
+    bulk = _evaluate_credit_from_memory(
+        customer_name="Ramesh",
+        amount_inr=5000,
+        items_note="Monthly wholesale bulk ration",
+        memory_notes=late_notes,
+        use_memory=True,
+        shop_profile=grocery_prof,
+    )
+    jewellery = _evaluate_credit_from_memory(
+        customer_name="Mrs Sen",
+        amount_inr=25000,
+        items_note="22K Gold Chain",
+        memory_notes=late_notes,
+        use_memory=True,
+        shop_profile=jewellery_prof,
+    )
+    trusted = _evaluate_credit_from_memory(
+        customer_name="Anil",
+        amount_inr=2500,
+        items_note="Rice and oil",
+        memory_notes="- Always pays on time and cleared early.",
+        use_memory=True,
+        shop_profile=grocery_prof,
+    )
+
+    assert perishable["recommended_cap_inr"] != bulk["recommended_cap_inr"]
+    assert perishable["recommended_cap_inr"] < 1000.0
+    assert bulk["recommended_cap_inr"] > 2000.0
+    assert jewellery["recommended_cap_inr"] >= 10000.0
+    assert trusted["recommended_cap_inr"] >= 3000.0
+
+    # Gemini AI Brain JSON override dynamically drives /api/credit/check + screen HTML
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+    monkeypatch.setattr(memory, "recall", lambda shop_id, cue, top_k=5: late_notes)
+
+    class _FakeGeminiResp:
+        status_code = 200
+
+        def json(self):
+            return {
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "text": (
+                                        '{"recommended_cap_inr": 4200, "badge": "amber", '
+                                        '"decision": "Split Payment Suggested", '
+                                        '"reasons": ["Bulk ration needs higher cap than daily milk.", '
+                                        '"Keep balance under 4200 based on past delay."], '
+                                        '"ai_tip": "Collect ₹1,800 upfront and hold ₹4,200 credit on bulk ration."}'
+                                    )
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+
+    import httpx
+    monkeypatch.setattr(httpx, "post", lambda *a, **kw: _FakeGeminiResp())
+
+    client = TestClient(app)
+    reg = client.post(
+        "/api/auth/register",
+        json={
+            "full_name": "Demo Owner",
+            "username": "demo_kirana_ai",
+            "gmail": "demo.ai@gmail.com",
+            "password": "Password123!",
+            "shop_id": "demo_grocery",
+            "grant_gmail_permission": True,
+            "accept_terms": True,
+        },
+    )
+    assert reg.status_code == 200
+
+    home = client.get("/")
+    assert home.status_code == 200
+    assert 'id="screenCreditLimit"' in home.text
+
+    res = client.post(
+        "/api/credit/check",
+        json={
+            "customer_name": "Ramesh",
+            "amount_inr": 6000,
+            "items_note": "Monthly bulk ration & oil",
+            "use_memory": True,
+        },
+    )
+    assert res.status_code == 200
+    ev = res.json()["evaluation"]
+    assert ev["recommended_cap_inr"] == 4200.0
+    assert ev["decision"] == "Split Payment Suggested"
+    assert ev["ai_engine"] == "Gemini AI Brain + Geniffy Memory"
+
+
 @pytest.mark.skipif(
     not os.getenv("GENIFFY_API_KEY"),
     reason="GENIFFY_API_KEY not set; skipping live Geniffy round-trip test.",
