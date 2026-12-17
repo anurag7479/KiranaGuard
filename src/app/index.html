@@ -40,12 +40,19 @@
     .kg .text-stone-700,.kg .text-stone-800,.kg .text-stone-900{color:var(--cream)}
     .kg .border-stone-200,.kg .border-stone-300{border-color:var(--line)}
     .kg .bg-stone-100,.kg .bg-stone-50{background:rgba(255,255,255,.07)}
+    .kg .bg-stone-200{background:rgba(255,255,255,.12);color:var(--cream)}
     .kg hr{border-color:var(--line)}
-    .kg .bg-emerald-50{background:rgba(18,176,124,.16);border-color:rgba(95,224,174,.35)}
+    .kg .bg-emerald-50{background:rgba(18,176,124,.16);border-color:rgba(95,224,174,.45)}
     .kg .bg-emerald-50 .text-emerald-900,.kg .bg-emerald-50 .text-emerald-800{color:#a5efd0}
     .kg .text-emerald-700{color:#5fe0ae}
-    .kg .bg-amber-50{background:rgba(242,177,52,.14);border-color:rgba(242,177,52,.45)}
+    .kg .bg-amber-50{background:rgba(242,177,52,.14);border-color:rgba(242,177,52,.48)}
     .kg .text-amber-900{color:#ffe2a3}
+    .kg .bg-red-50{background:rgba(220,38,38,.18);border-color:rgba(248,113,113,.55);color:var(--cream)}
+    .kg .bg-red-50 .text-red-900,.kg .bg-red-50 .text-red-800{color:#fecaca}
+    .kg #screenCreditLimit{font-family:'Bricolage Grotesque','Hanken Grotesk',sans-serif;font-size:2.35rem;line-height:1.1;color:#fff3d1}
+    .kg .limit-box-red #screenCreditLimit{color:#fecaca}
+    .kg .limit-box-green #screenCreditLimit{color:#86efac}
+    .kg .limit-box-amber #screenCreditLimit{color:#fde68a}
     .kg code{color:var(--haldi)}
 
     /* ---------- glass cards + cursor spotlight ---------- */
@@ -390,9 +397,9 @@
             <span class="text-xs font-semibold uppercase tracking-wider text-stone-500" data-i18n="credit_limit_banner">AI Credit Limit</span>
             <span class="px-2.5 py-1 text-xs font-bold rounded-full border border-stone-300 bg-stone-200 text-stone-800">{{ shop_profile.label }}</span>
           </div>
-          <div class="p-4 rounded-xl border border-emerald-200 bg-emerald-50">
-            <div class="text-xs text-stone-500" data-i18n="credit_limit_banner">AI Credit Limit</div>
-            <div id="screenCreditLimit" class="text-3xl font-extrabold text-emerald-700 mt-1">₹—</div>
+          <div class="p-4 rounded-xl border border-emerald-200 bg-emerald-50 limit-box-green">
+            <div class="text-xs font-semibold text-stone-700" data-i18n="credit_limit_banner">AI Credit Limit</div>
+            <div id="screenCreditLimit" class="text-3xl font-extrabold mt-1">₹—</div>
             <div class="text-xs text-stone-500 mt-1" data-i18n="waiting_credit_hint">
               Enter customer, purchase amount &amp; item below — the AI Brain will calculate a tailored Credit Limit.
             </div>
@@ -891,10 +898,10 @@
       const reqVal = Number(ev.requested_amount_inr || payload.amount_inr || 0);
       const ratioPct = reqVal > 0 ? Math.round((limitVal / reqVal) * 100) : 100;
       const limitBoxTone = ev.badge === 'red'
-        ? 'border-red-300 bg-red-50'
+        ? 'border-red-300 bg-red-50 limit-box-red'
         : ev.badge === 'green'
-          ? 'border-emerald-300 bg-emerald-50'
-          : 'border-amber-300 bg-amber-50';
+          ? 'border-emerald-300 bg-emerald-50 limit-box-green'
+          : 'border-amber-300 bg-amber-50 limit-box-amber';
       document.getElementById('creditResult').innerHTML = `
         <div class="space-y-4">
           <div class="flex items-center justify-between gap-2">
@@ -910,15 +917,15 @@
             <div class="grid grid-cols-3 gap-2 mt-3 pt-2 border-t border-stone-200 text-xs">
               <div>
                 <div class="text-stone-500">${t('requested_bill', 'Requested')}</div>
-                <div class="font-bold">₹${reqVal.toLocaleString('en-IN')}</div>
+                <div class="font-bold text-stone-700">₹${reqVal.toLocaleString('en-IN')}</div>
               </div>
               <div>
                 <div class="text-stone-500">${t('approved_ratio', 'Ratio')}</div>
-                <div class="font-bold">${ratioPct}%</div>
+                <div class="font-bold text-stone-700">${ratioPct}%</div>
               </div>
               <div>
                 <div class="text-stone-500">${t('purchase_factor_label', 'Purchase')}</div>
-                <div class="font-bold truncate" title="${ev.purchase_factor || ''}">${ev.purchase_factor || 'Standard'}</div>
+                <div class="font-bold text-stone-700 truncate" title="${ev.purchase_factor || ''}">${ev.purchase_factor || 'Standard'}</div>
               </div>
             </div>
           </div>
