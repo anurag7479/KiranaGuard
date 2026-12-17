@@ -23,7 +23,7 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
 from src.memory import memory
-from src.server import auth, shop_profiles
+from src.server import auth, i18n, shop_profiles
 
 BASE_DIR = Path(__file__).resolve().parent
 APP_DIR = BASE_DIR.parent / "app"
@@ -116,18 +116,24 @@ def _require_user(
 
 class RegisterRequest(BaseModel):
     full_name: str = Field(..., min_length=2, max_length=80)
+    username: Optional[str] = Field(default=None, max_length=30)
     gmail: str = Field(..., min_length=6, max_length=120)
     password: str = Field(..., min_length=8, max_length=128)
     shop_id: Optional[str] = Field(default=None, max_length=40)
+    language: str = Field(default="en", pattern=r"^(en|bn|hi)$")
     grant_gmail_permission: bool = False
     accept_terms: bool = False
     device_name: str = Field(default="Browser Device", max_length=80)
 
 
 class GmailLoginRequest(BaseModel):
-    gmail: str = Field(..., min_length=6, max_length=120)
+    gmail: str = Field(..., min_length=3, max_length=120)
     password: str = Field(..., min_length=1, max_length=128)
     device_name: str = Field(default="Browser Device", max_length=80)
+
+
+class LanguageUpdateRequest(BaseModel):
+    language: str = Field(..., pattern=r"^(en|bn|hi)$")
 
 
 class PermissionUpdateRequest(BaseModel):
@@ -189,14 +195,15 @@ def _with_smart_copy(shop_profile: Optional[dict]) -> dict:
     return base
 
 
-def _generate_ai_brain_tip(system_prompt: Optional[str], fallback_tip: str) -> str:
+def _generate_ai_brain_tip(system_prompt: Optional[str], fallback_tip: str, lang: str = "en") -> str:
     """
     Optional AI Brain: if GEMINI_API_KEY is set, ask Gemini for a warm, human-friendly
-    1-2 sentence counter tip using the <memory> notes. Otherwise return the smart domain tip.
+    1-2 sentence counter tip using the <memory> notes in the user's selected language.
     """
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if not api_key or not system_prompt:
         return fallback_tip
+    lang_label = i18n.LANGUAGE_NAMES.get(lang, "English")
     model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     try:
@@ -211,8 +218,8 @@ def _generate_ai_brain_tip(system_prompt: Optional[str], fallback_tip: str) -> s
                         "parts": [
                             {
                                 "text": (
-                                    "Write one warm, practical, non-technical 1-2 sentence tip for the shop counter staff "
-                                    "using plain friendly wording (avoid ALL-CAPS jargon like CAP CREDIT or STATELESS)."
+                                    f"Write one warm, practical, non-technical 1-2 sentence tip in {lang_label} "
+                                    "for the shop counter staff using plain friendly wording."
                                 )
                             }
                         ],
@@ -451,6 +458,9 @@ async def index(
             "current_user": user,
             "shop_id": user["shop_id"] if user else "",
             "shop_profile": profile,
+            "lang": user.get("language", "en") if user else "en",
+            "i18n_bundle": i18n.UI_TRANSLATIONS,
+            "languages": i18n.LANGUAGE_NAMES,
             "geniffy_configured": memory.is_configured(),
             "terms": auth.TERMS_AND_CONDITIONS,
             "lan_urls": auth.get_lan_urls(port=port, scheme=scheme),
@@ -478,6 +488,25 @@ async def get_terms():
     return auth.TERMS_AND_CONDITIONS
 
 
+@app.get("/api/auth/check-username")
+async def check_username(username: str = ""):
+    return auth.is_username_available(username)
+
+
+@app.post("/api/auth/language")
+async def update_language(
+    payload: LanguageUpdateRequest,
+    kg_session: Optional[str] = Cookie(default=None),
+    authorization: Optional[str] = Header(default=None),
+):
+    token = _extract_token(kg_session, authorization)
+    user = auth.get_session_user(token)
+    if not user:
+        raise HTTPException(status_code=401, detail="Not signed in.")
+    updated = auth.update_user_language(user["id"], payload.language)
+    return {"user": updated}
+
+
 @app.post("/api/auth/register")
 async def register(payload: RegisterRequest, request: Request, response: Response):
     try:
@@ -488,6 +517,8 @@ async def register(payload: RegisterRequest, request: Request, response: Respons
             shop_id=payload.shop_id,
             grant_gmail_permission=payload.grant_gmail_permission,
             accept_terms=payload.accept_terms,
+            username=payload.username,
+            language=payload.language,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -631,9 +662,11 @@ async def check_credit(
         use_memory=payload.use_memory,
         shop_profile=profile,
     )
+    user_lang = user.get("language", "en")
+    evaluation = i18n.localize_credit_eval(evaluation, user_lang, payload.customer_name, payload.amount_inr)
     if payload.use_memory and evaluation.get("memory_prompt"):
         evaluation["ai_tip"] = _generate_ai_brain_tip(
-            evaluation["memory_prompt"], evaluation.get("ai_tip", "")
+            evaluation["memory_prompt"], evaluation.get("ai_tip", ""), lang=user_lang
         )
     return {
         "shop_id": active_shop,
@@ -670,9 +703,11 @@ async def check_supplier(
         use_memory=payload.use_memory,
         shop_profile=profile,
     )
+    user_lang = user.get("language", "en")
+    evaluation = i18n.localize_supplier_eval(evaluation, user_lang, payload.supplier_name, payload.delivery_day)
     if payload.use_memory and evaluation.get("memory_prompt"):
         evaluation["ai_tip"] = _generate_ai_brain_tip(
-            evaluation["memory_prompt"], evaluation.get("ai_tip", "")
+            evaluation["memory_prompt"], evaluation.get("ai_tip", ""), lang=user_lang
         )
     return {
         "shop_id": active_shop,

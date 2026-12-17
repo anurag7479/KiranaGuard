@@ -136,23 +136,39 @@
 
         <div class="flex items-center gap-1.5 bg-stone-100 px-2.5 py-1.5 rounded-lg border border-stone-200">
           <span class="text-xs font-medium">{{ current_user.gmail }}</span>
+          {% if current_user.username %}
+          <span class="text-[11px] text-stone-500">@{{ current_user.username }}</span>
+          {% endif %}
           <span class="text-[10px] uppercase font-bold px-1.5 py-0.5 rounded bg-emerald-700 text-white">{{ current_user.role }}</span>
         </div>
 
+        <select id="headerLangSelect" onchange="changeLanguage(this.value, true)"
+          class="bg-stone-100 px-2 py-1.5 rounded-lg border border-stone-200 text-xs font-semibold">
+          <option value="en" {% if lang == 'en' %}selected{% endif %}>English</option>
+          <option value="bn" {% if lang == 'bn' %}selected{% endif %}>বাংলা</option>
+          <option value="hi" {% if lang == 'hi' %}selected{% endif %}>हिन्दी</option>
+        </select>
+
         <!-- Geniffy Memory Toggle -->
         <label class="flex items-center gap-2 cursor-pointer bg-stone-100 px-3 py-1.5 rounded-lg border border-stone-200">
-          <span class="text-xs font-semibold">Smart Memory:</span>
+          <span class="text-xs font-semibold" data-i18n="smart_memory">Smart Memory:</span>
           <input id="memoryToggle" type="checkbox" checked class="sr-only peer" onchange="updateMemoryBadge()" />
           <span id="memoryBadge"
             class="text-xs font-bold px-2 py-0.5 rounded bg-emerald-600 text-white">Active</span>
         </label>
 
-        <button onclick="logout()"
+        <button onclick="logout()" data-i18n="sign_out"
           class="text-xs bg-stone-800 text-white px-3 py-1.5 rounded-lg hover:bg-stone-700">Sign Out</button>
       </div>
       {% else %}
       <div class="flex items-center gap-2">
-        <button onclick="openTermsModal()"
+        <select id="headerLangSelect" onchange="changeLanguage(this.value, false)"
+          class="bg-stone-100 px-2.5 py-1.5 rounded-lg border border-stone-200 text-xs font-semibold">
+          <option value="en" selected>English</option>
+          <option value="bn">বাংলা</option>
+          <option value="hi">हिन्दी</option>
+        </select>
+        <button onclick="openTermsModal()" data-i18n="terms_btn"
           class="text-xs bg-stone-800 text-white px-3 py-1.5 rounded-lg hover:bg-stone-700">Terms & Conditions</button>
       </div>
       {% endif %}
@@ -170,11 +186,11 @@
     <!-- LOGIN / NEW USER REGISTRATION INTERFACE -->
     <div class="max-w-md mx-auto mt-6 bg-white p-6 rounded-xl border border-stone-200 shadow-sm">
       <div class="flex gap-2 mb-5">
-        <button id="authTabLogin" onclick="switchAuthMode('login')"
+        <button id="authTabLogin" onclick="switchAuthMode('login')" data-i18n="sign_in"
           class="flex-1 py-2 rounded-lg text-sm font-semibold bg-emerald-700 text-white">
           Sign In
         </button>
-        <button id="authTabRegister" onclick="switchAuthMode('register')"
+        <button id="authTabRegister" onclick="switchAuthMode('register')" data-i18n="new_user_signup"
           class="flex-1 py-2 rounded-lg text-sm font-semibold bg-stone-800 text-stone-300">
           New User Sign Up
         </button>
@@ -183,55 +199,71 @@
       <!-- Sign In Form -->
       <form id="loginForm" onsubmit="submitLogin(event)" class="space-y-3.5">
         <div>
-          <label class="block text-xs font-medium text-stone-700 mb-1">Gmail Address</label>
-          <input id="loginGmail" type="email" required placeholder="you@gmail.com"
+          <label class="block text-xs font-medium text-stone-700 mb-1" data-i18n="gmail_or_username">Gmail or Username</label>
+          <input id="loginGmail" type="text" required placeholder="you@gmail.com or username"
             class="w-full px-3 py-2 border border-stone-300 rounded-lg text-sm" />
         </div>
         <div>
-          <label class="block text-xs font-medium text-stone-700 mb-1">Password</label>
+          <label class="block text-xs font-medium text-stone-700 mb-1" data-i18n="password">Password</label>
           <input id="loginPassword" type="password" required placeholder="Enter your password"
             class="w-full px-3 py-2 border border-stone-300 rounded-lg text-sm" />
         </div>
         <div>
-          <label class="block text-xs font-medium text-stone-700 mb-1">Device Label (for multi-device tracking)</label>
+          <label class="block text-xs font-medium text-stone-700 mb-1" data-i18n="device_label">Device Label (for multi-device tracking)</label>
           <input id="loginDevice" type="text" placeholder="e.g., Counter PC or Sayan's Phone"
             class="w-full px-3 py-2 border border-stone-300 rounded-lg text-sm" />
         </div>
-        <button type="submit"
+        <button type="submit" data-i18n="sign_in_btn"
           class="w-full bg-emerald-700 text-white font-semibold py-2.5 rounded-lg text-sm">
-          Sign In with Gmail
+          Sign In
         </button>
         <p class="text-xs text-stone-500 text-center">
-          Use the same Gmail &amp; password across multiple devices at the same time.
+          Use the same Gmail/username &amp; password across multiple devices at the same time.
         </p>
       </form>
 
       <!-- New User Registration Form -->
       <form id="registerForm" onsubmit="submitRegister(event)" class="hidden space-y-3">
         <div>
-          <label class="block text-xs font-medium text-stone-700 mb-1">Full Name</label>
+          <label class="block text-xs font-medium text-stone-700 mb-1" data-i18n="full_name">Full Name</label>
           <input id="regName" type="text" required placeholder="e.g., Sayan Kundu"
             class="w-full px-3 py-2 border border-stone-300 rounded-lg text-sm" />
         </div>
         <div>
-          <label class="block text-xs font-medium text-stone-700 mb-1">Gmail Address</label>
+          <label class="block text-xs font-medium text-stone-700 mb-1" data-i18n="username">Unique Username</label>
+          <input id="regUsername" type="text" required minlength="3" maxlength="30"
+            oninput="checkUsernameLive(this.value)" placeholder="e.g., sayan_sharma"
+            class="w-full px-3 py-2 border border-stone-300 rounded-lg text-sm" />
+          <p id="usernameStatus" class="text-[11px] text-stone-500 mt-1">3–30 chars (letters, numbers, _, ., -). Must be unique.</p>
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-stone-700 mb-1" data-i18n="gmail_address">Gmail Address</label>
           <input id="regGmail" type="email" required placeholder="yourname@gmail.com"
             class="w-full px-3 py-2 border border-stone-300 rounded-lg text-sm" />
         </div>
         <div class="grid grid-cols-2 gap-2.5">
           <div>
-            <label class="block text-xs font-medium text-stone-700 mb-1">New Password (8+ chars)</label>
+            <label class="block text-xs font-medium text-stone-700 mb-1" data-i18n="new_password">New Password (8+ chars)</label>
             <input id="regPassword" type="password" minlength="8" required placeholder="Min 8 chars"
               class="w-full px-3 py-2 border border-stone-300 rounded-lg text-sm" />
           </div>
           <div>
-            <label class="block text-xs font-medium text-stone-700 mb-1">Confirm Password</label>
+            <label class="block text-xs font-medium text-stone-700 mb-1" data-i18n="confirm_password">Confirm Password</label>
             <input id="regPasswordConfirm" type="password" minlength="8" required placeholder="Repeat password"
               class="w-full px-3 py-2 border border-stone-300 rounded-lg text-sm" />
           </div>
         </div>
         <div>
-          <label class="block text-xs font-medium text-stone-700 mb-1">Shop Name &amp; Keyword (<code>shopname_keyword</code>)</label>
+          <label class="block text-xs font-medium text-stone-700 mb-1" data-i18n="language_label">Preferred Language</label>
+          <select id="regLanguage" onchange="changeLanguage(this.value, false)"
+            class="w-full px-3 py-2 border border-stone-300 rounded-lg text-sm bg-white">
+            <option value="en">English</option>
+            <option value="bn">বাংলা (Bengali)</option>
+            <option value="hi">हिन्दी (Hindi)</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-stone-700 mb-1"><span data-i18n="shop_name_kw">Shop Name &amp; Keyword</span> (<code>shopname_keyword</code>)</label>
           <input id="regShopId" type="text" oninput="previewShopKeyword(this.value)"
             placeholder="e.g., sharma_tailor, royal_jwellery, modern_paint, patel_boutik"
             class="w-full px-3 py-2 border border-stone-300 rounded-lg text-sm" />
@@ -257,7 +289,7 @@
           </label>
         </div>
 
-        <button type="submit"
+        <button type="submit" data-i18n="create_account_btn"
           class="w-full bg-emerald-700 text-white font-semibold py-2.5 rounded-lg text-sm">
           Create Account &amp; Grant Access
         </button>
@@ -295,11 +327,11 @@
         class="tab-btn px-4 py-2 rounded-lg text-sm font-semibold bg-white text-stone-700 border border-stone-200 hover:bg-stone-100">
         {{ shop_profile.tab2_title }}
       </button>
-      <button onclick="showTab('memory'); loadMemoryView();" id="tab-memory"
+      <button onclick="showTab('memory'); loadMemoryView();" id="tab-memory" data-i18n="tab_memory"
         class="tab-btn px-4 py-2 rounded-lg text-sm font-semibold bg-white text-stone-700 border border-stone-200 hover:bg-stone-100">
         3. What Do You Remember?
       </button>
-      <button onclick="showTab('access'); loadAccessView();" id="tab-access"
+      <button onclick="showTab('access'); loadAccessView();" id="tab-access" data-i18n="tab_access"
         class="tab-btn px-4 py-2 rounded-lg text-sm font-semibold bg-white text-stone-700 border border-stone-200 hover:bg-stone-100">
         4. Access, Devices &amp; Terms
       </button>
@@ -345,7 +377,7 @@
           <textarea id="creditLogText" rows="2"
             placeholder="{{ shop_profile.credit_log_placeholder }}"
             class="w-full px-3 py-2 border border-stone-300 rounded-lg text-sm"></textarea>
-          <button onclick="logOutcome('credit')"
+          <button onclick="logOutcome('credit')" data-i18n="save_credit_outcome"
             class="w-full bg-stone-800 text-white font-semibold py-2 rounded-lg text-sm hover:bg-stone-700">
             Save Credit Outcome
           </button>
@@ -378,13 +410,13 @@
                 class="w-full px-3 py-2 border border-stone-300 rounded-lg text-sm" />
             </div>
             <div>
-              <label class="block text-xs font-medium text-stone-700 mb-1">Qty</label>
+              <label class="block text-xs font-medium text-stone-700 mb-1" data-i18n="qty">Qty</label>
               <input id="supQty" type="text" value="{{ shop_profile.sup_qty_default }}"
                 class="w-full px-3 py-2 border border-stone-300 rounded-lg text-sm" />
             </div>
           </div>
           <div>
-            <label class="block text-xs font-medium text-stone-700 mb-1">Delivery Day</label>
+            <label class="block text-xs font-medium text-stone-700 mb-1" data-i18n="delivery_day">Delivery Day</label>
             <select id="supDay" class="w-full px-3 py-2 border border-stone-300 rounded-lg text-sm bg-white">
               <option>Monday</option>
               <option selected>Tuesday</option>
@@ -394,7 +426,7 @@
               <option>Saturday</option>
             </select>
           </div>
-          <button onclick="runSupplierCheck()"
+          <button onclick="runSupplierCheck()" data-i18n="check_draft_po"
             class="w-full bg-emerald-700 text-white font-semibold py-2.5 rounded-lg text-sm hover:bg-emerald-800">
             Check &amp; Draft PO
           </button>
@@ -402,14 +434,14 @@
 
         <hr class="my-5 border-stone-200" />
 
-        <h3 class="font-bold text-sm mb-1">Record Delivery Outcome (Save to Geniffy)</h3>
+        <h3 class="font-bold text-sm mb-1" data-i18n="record_delivery">Record Delivery Outcome (Save to Geniffy)</h3>
         <div class="space-y-2.5">
           <input id="supLogName" type="text" placeholder="{{ shop_profile.sup_placeholder }}"
             class="w-full px-3 py-2 border border-stone-300 rounded-lg text-sm" />
           <textarea id="supLogText" rows="2"
             placeholder="{{ shop_profile.sup_log_placeholder }}"
             class="w-full px-3 py-2 border border-stone-300 rounded-lg text-sm"></textarea>
-          <button onclick="logOutcome('supplier')"
+          <button onclick="logOutcome('supplier')" data-i18n="save_delivery_outcome"
             class="w-full bg-stone-800 text-white font-semibold py-2 rounded-lg text-sm hover:bg-stone-700">
             Save Delivery Outcome
           </button>
@@ -432,11 +464,11 @@
             <p class="text-xs text-stone-500">Live view of your {{ shop_profile.label }} Geniffy space via <code>context()</code>.</p>
           </div>
           <div class="flex gap-2">
-            <button onclick="loadMemoryView()"
+            <button onclick="loadMemoryView()" data-i18n="refresh"
               class="px-3 py-1.5 bg-stone-800 text-white text-xs font-semibold rounded-lg hover:bg-stone-700">
               Refresh
             </button>
-            <button onclick="forgetShop()"
+            <button onclick="forgetShop()" data-i18n="forget_me"
               class="px-3 py-1.5 bg-red-600 text-white text-xs font-semibold rounded-lg hover:bg-red-700">
               Forget Me (Erase Space)
             </button>
@@ -447,7 +479,7 @@
           <input id="memoryQuestion" type="text"
             value="{{ shop_profile.memory_question }}"
             class="flex-1 px-3 py-2 border border-stone-300 rounded-lg text-sm" />
-          <button onclick="loadMemoryView()"
+          <button onclick="loadMemoryView()" data-i18n="ask"
             class="px-4 py-2 bg-emerald-700 text-white text-sm font-semibold rounded-lg hover:bg-emerald-800">
             Ask
           </button>
@@ -457,7 +489,7 @@
           Loading...
         </div>
 
-        <h3 class="font-bold text-sm mb-2">Stored Memory Items (Correctable)</h3>
+        <h3 class="font-bold text-sm mb-2" data-i18n="stored_memories">Stored Memory Items (Correctable)</h3>
         <div id="memoryItems" class="space-y-2"></div>
       </div>
     </section>
@@ -467,8 +499,8 @@
       <div class="grid md:grid-cols-2 gap-6">
         <div class="bg-white p-5 rounded-xl border border-stone-200 shadow-sm space-y-4">
           <div>
-            <h2 class="font-bold text-base mb-1">Multi-Device Simultaneous Access</h2>
-            <p class="text-xs text-stone-500">Open any of these links on your phone, tablet, or another computer on the same Wi-Fi and sign in with the same Gmail &amp; password.</p>
+            <h2 class="font-bold text-base mb-1" data-i18n="multi_device_title">Multi-Device Simultaneous Access</h2>
+            <p class="text-xs text-stone-500" data-i18n="multi_device_desc">Open any of these links on your phone, tablet, or another computer on the same Wi-Fi and sign in with the same Gmail or username &amp; password.</p>
           </div>
           <div id="lanUrlsList" class="space-y-2">
             {% for u in lan_urls %}
@@ -482,14 +514,14 @@
           <hr class="border-stone-200" />
 
           <div>
-            <h3 class="font-bold text-sm mb-2">Active Signed-In Devices</h3>
+            <h3 class="font-bold text-sm mb-2" data-i18n="active_devices">Active Signed-In Devices</h3>
             <div id="sessionsList" class="space-y-2 text-xs">Loading...</div>
           </div>
         </div>
 
         <div class="bg-white p-5 rounded-xl border border-stone-200 shadow-sm space-y-4">
           <div>
-            <h2 class="font-bold text-base mb-1">Gmail Permission Access Control</h2>
+            <h2 class="font-bold text-base mb-1" data-i18n="gmail_perm_title">Gmail Permission Access Control</h2>
             <p class="text-xs text-stone-500">
               {% if current_user.role == 'owner' %}
               As Shop Owner, grant, restrict to read-only, or revoke Gmail access for new users joining <code>{{ shop_id }}</code>.
@@ -504,7 +536,7 @@
 
           <div class="flex items-center justify-between">
             <div>
-              <h3 class="font-bold text-sm">Terms &amp; Conditions</h3>
+              <h3 class="font-bold text-sm" data-i18n="terms_btn">Terms &amp; Conditions</h3>
               <p class="text-xs text-stone-500">Accepted version {{ current_user.terms_version or terms.version }}</p>
             </div>
             <button onclick="openTermsModal()" class="px-3 py-1.5 bg-stone-800 text-white text-xs font-semibold rounded-lg">View Terms</button>
@@ -514,10 +546,10 @@
 
           <div class="flex items-center justify-between gap-3">
             <div>
-              <h3 class="font-bold text-sm text-red-400">Delete My Account</h3>
-              <p class="text-xs text-stone-500">Deletes your user account, active sessions, and removes your row from the Excel sheet.</p>
+              <h3 class="font-bold text-sm text-red-400" data-i18n="delete_account_title">Delete My Account</h3>
+              <p class="text-xs text-stone-500" data-i18n="delete_account_desc">Deletes your user account, active sessions, and removes your row from the Excel sheet.</p>
             </div>
-            <button onclick="deleteMyAccount()" class="px-3 py-1.5 bg-red-600 text-white text-xs font-semibold rounded-lg hover:bg-red-700 shrink-0">Delete Account</button>
+            <button onclick="deleteMyAccount()" data-i18n="delete_account_btn" class="px-3 py-1.5 bg-red-600 text-white text-xs font-semibold rounded-lg hover:bg-red-700 shrink-0">Delete Account</button>
           </div>
         </div>
       </div>
@@ -551,6 +583,72 @@
   </div>
 
   <script>
+    const I18N = {{ i18n_bundle | tojson }};
+    const IS_AUTHENTICATED = {{ 'true' if current_user else 'false' }};
+    let currentLang = "{{ lang or 'en' }}";
+    let _usernameTimer = null;
+
+    function t(key, fallback = '') {
+      const pack = I18N[currentLang] || I18N.en || {};
+      return pack[key] || (I18N.en && I18N.en[key]) || fallback || key;
+    }
+
+    function applyLanguage(lang) {
+      if (!I18N[lang]) lang = 'en';
+      currentLang = lang;
+      document.documentElement.lang = lang;
+      document.querySelectorAll('[data-i18n]').forEach((el) => {
+        const key = el.getAttribute('data-i18n');
+        const val = t(key);
+        if (val) el.textContent = val;
+      });
+      const headerSel = document.getElementById('headerLangSelect');
+      if (headerSel && headerSel.value !== lang) headerSel.value = lang;
+      const regSel = document.getElementById('regLanguage');
+      if (regSel && regSel.value !== lang) regSel.value = lang;
+      if (document.getElementById('memoryToggle')) updateMemoryBadge();
+    }
+
+    async function changeLanguage(lang, persist = false) {
+      applyLanguage(lang);
+      if (!persist || !IS_AUTHENTICATED) return;
+      try {
+        const res = await fetch('/api/auth/language', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ language: lang }),
+        });
+        if (res.ok) {
+          showToast(`${t('language_label', 'Language')}: ${lang.toUpperCase()}`);
+        }
+      } catch {}
+    }
+
+    function checkUsernameLive(val) {
+      const statusEl = document.getElementById('usernameStatus');
+      if (!statusEl) return;
+      clearTimeout(_usernameTimer);
+      const clean = (val || '').trim().toLowerCase();
+      if (!clean) {
+        statusEl.textContent = '3-24 chars: lowercase letters, numbers, or _';
+        statusEl.className = 'text-[11px] text-stone-500 mt-1';
+        return;
+      }
+      _usernameTimer = setTimeout(async () => {
+        try {
+          const res = await fetch(`/api/auth/check-username?username=${encodeURIComponent(clean)}`);
+          const data = await res.json();
+          if (data.available) {
+            statusEl.textContent = `@${data.username} is available`;
+            statusEl.className = 'text-[11px] text-emerald-700 font-semibold mt-1';
+          } else {
+            statusEl.textContent = data.reason || `@${data.username || clean} is unavailable`;
+            statusEl.className = 'text-[11px] text-red-700 font-semibold mt-1';
+          }
+        } catch {}
+      }, 250);
+    }
+
     function showToast(msg, isError = false) {
       const el = document.getElementById('toast');
       el.textContent = msg;
@@ -568,6 +666,7 @@
     }
 
     document.addEventListener('DOMContentLoaded', () => {
+      applyLanguage(currentLang);
       const devInput = document.getElementById('loginDevice');
       if (devInput && !devInput.value) devInput.value = detectDeviceLabel();
     });
@@ -637,9 +736,11 @@
 
       const payload = {
         full_name: document.getElementById('regName').value.trim(),
+        username: document.getElementById('regUsername').value.trim(),
         gmail: document.getElementById('regGmail').value.trim(),
         password: pw,
         shop_id: document.getElementById('regShopId').value.trim() || null,
+        language: document.getElementById('regLanguage').value || currentLang,
         grant_gmail_permission: document.getElementById('regGmailPerm').checked,
         accept_terms: document.getElementById('regTerms').checked,
         device_name: detectDeviceLabel()
@@ -732,7 +833,7 @@
     function updateMemoryBadge() {
       const on = document.getElementById('memoryToggle').checked;
       const badge = document.getElementById('memoryBadge');
-      badge.textContent = on ? 'Active' : 'Paused';
+      badge.textContent = on ? t('active', 'Active') : t('paused', 'Paused');
       badge.className = `text-xs font-bold px-2 py-0.5 rounded ${on ? 'bg-emerald-600 text-white' : 'bg-red-600 text-white'}`;
     }
 
@@ -788,20 +889,20 @@
           </div>
           ${ev.ai_tip ? `
           <div class="bg-amber-50 border border-amber-200 rounded-lg p-3">
-            <div class="text-xs font-bold text-amber-900 mb-0.5">Smart Counter Tip</div>
+            <div class="text-xs font-bold text-amber-900 mb-0.5">${t('smart_tip', 'Smart Counter Tip')}</div>
             <div class="text-xs text-amber-900">${ev.ai_tip}</div>
           </div>` : ''}
           <div>
-            <div class="text-xs font-semibold text-stone-700 mb-1">Why this suggestion</div>
+            <div class="text-xs font-semibold text-stone-700 mb-1">${t('why_suggestion', 'Why this suggestion')}</div>
             <ul class="list-disc pl-5 text-sm space-y-1">${ev.reasons.map(r => `<li>${r}</li>`).join('')}</ul>
           </div>
           ${ev.preferences.length ? `
           <div class="bg-emerald-50 border border-emerald-200 rounded-lg p-3">
-            <div class="text-xs font-bold text-emerald-900 mb-1">Remembered Preferences</div>
+            <div class="text-xs font-bold text-emerald-900 mb-1">${t('remembered_prefs', 'Remembered Preferences')}</div>
             <ul class="list-disc pl-4 text-xs text-emerald-800">${ev.preferences.map(p => `<li>${p}</li>`).join('')}</ul>
           </div>` : ''}
           <div>
-            <div class="text-xs font-semibold text-stone-700 mb-1">Geniffy Notes Recalled</div>
+            <div class="text-xs font-semibold text-stone-700 mb-1">${t('geniffy_notes', 'Geniffy Notes Recalled')}</div>
             <pre class="bg-stone-50 border border-stone-200 rounded-lg p-3 text-xs whitespace-pre-wrap">${data.recalled_memory || 'Paused — Smart Memory is currently switched off.'}</pre>
           </div>
         </div>
@@ -836,19 +937,19 @@
           </div>
           ${ev.ai_tip ? `
           <div class="bg-amber-50 border border-amber-200 rounded-lg p-3">
-            <div class="text-xs font-bold text-amber-900 mb-0.5">Smart Counter Tip</div>
+            <div class="text-xs font-bold text-amber-900 mb-0.5">${t('smart_tip', 'Smart Counter Tip')}</div>
             <div class="text-xs text-amber-900">${ev.ai_tip}</div>
           </div>` : ''}
           <div>
-            <div class="text-xs font-semibold text-stone-700 mb-1">What to Watch For</div>
+            <div class="text-xs font-semibold text-stone-700 mb-1">${t('what_to_watch', 'What to Watch For')}</div>
             <ul class="list-disc pl-5 text-sm space-y-1">${ev.alerts.map(a => `<li>${a}</li>`).join('')}</ul>
           </div>
           <div>
-            <div class="text-xs font-semibold text-stone-700 mb-1">Suggested Next Step</div>
+            <div class="text-xs font-semibold text-stone-700 mb-1">${t('next_step', 'Suggested Next Step')}</div>
             <ul class="list-disc pl-5 text-sm space-y-1">${ev.action_items.map(a => `<li>${a}</li>`).join('')}</ul>
           </div>
           <div>
-            <div class="text-xs font-semibold text-stone-700 mb-1">Geniffy Notes Recalled</div>
+            <div class="text-xs font-semibold text-stone-700 mb-1">${t('geniffy_notes', 'Geniffy Notes Recalled')}</div>
             <pre class="bg-stone-50 border border-stone-200 rounded-lg p-3 text-xs whitespace-pre-wrap">${data.recalled_memory || 'Paused — Smart Memory is currently switched off.'}</pre>
           </div>
         </div>

@@ -436,6 +436,173 @@ def test_shop_keywords_and_adaptive_board(isolated_db):
     assert "2. Fabric &amp; Mill PO Guard" in home.text
 
 
+def test_unique_username_and_excel_columns(isolated_db):
+    from openpyxl import load_workbook
+
+    xlsx_path = auth.get_excel_path()
+
+    client = TestClient(app)
+
+    # Check availability before registration
+    avail = client.get("/api/auth/check-username?username=Ramesh_Shop1")
+    assert avail.status_code == 200
+    assert avail.json()["available"] is True
+    assert avail.json()["username"] == "ramesh_shop1"
+
+    # Invalid format rejected by check-username and register
+    bad = client.get("/api/auth/check-username?username=ab")
+    assert bad.status_code == 200
+    assert bad.json()["valid"] is False
+    assert bad.json()["available"] is False
+
+    # First user registers with unique username
+    r1 = client.post(
+        "/api/auth/register",
+        json={
+            "full_name": "Ramesh Das",
+            "username": "Ramesh_Shop1",
+            "gmail": "ramesh.shop1@gmail.com",
+            "password": "Password123!",
+            "shop_id": "ramesh_grocery",
+            "language": "bn",
+            "grant_gmail_permission": True,
+            "accept_terms": True,
+        },
+    )
+    assert r1.status_code == 200
+    assert r1.json()["user"]["username"] == "ramesh_shop1"
+    assert r1.json()["user"]["language"] == "bn"
+
+    # Now availability check reports taken
+    taken = client.get("/api/auth/check-username?username=ramesh_shop1")
+    assert taken.status_code == 200
+    assert taken.json()["valid"] is True
+    assert taken.json()["available"] is False
+
+    # Second user trying same username (different case) gets 400
+    r2 = client.post(
+        "/api/auth/register",
+        json={
+            "full_name": "Other Owner",
+            "username": "RAMESH_SHOP1",
+            "gmail": "other.owner@gmail.com",
+            "password": "Password123!",
+            "shop_id": "other_store",
+            "language": "hi",
+            "grant_gmail_permission": True,
+            "accept_terms": True,
+        },
+    )
+    assert r2.status_code == 400
+    assert "username" in r2.json()["detail"].lower()
+
+    # Sign out and sign back in using username instead of Gmail
+    client.post("/api/auth/logout")
+    login_res = client.post(
+        "/api/auth/login",
+        json={
+            "gmail": "ramesh_shop1",
+            "password": "Password123!",
+            "device_name": "Counter Phone",
+        },
+    )
+    assert login_res.status_code == 200
+    assert login_res.json()["user"]["username"] == "ramesh_shop1"
+
+    # Verify Excel file contains Username and Language columns cleanly
+    assert xlsx_path.exists()
+    wb = load_workbook(xlsx_path)
+    ws = wb.active
+    headers = [cell.value for cell in ws[1]]
+    assert "Username" in headers
+    assert "Language" in headers
+    row_vals = [cell.value for cell in ws[2]]
+    assert row_vals[headers.index("Gmail")] == "ramesh.shop1@gmail.com"
+    assert row_vals[headers.index("Username")] == "ramesh_shop1"
+    assert row_vals[headers.index("Language")] == "bn"
+
+
+def test_trilingual_support_en_bn_hi(isolated_db, monkeypatch):
+    monkeypatch.setattr(
+        memory,
+        "recall",
+        lambda shop_id, cue, top_k=5: "Ramesh paid 2000 INR 14 days late last month. Prefers Fortune Oil 5L.",
+    )
+
+    client = TestClient(app)
+
+    # Register in Bengali (bn)
+    reg = client.post(
+        "/api/auth/register",
+        json={
+            "full_name": "Ananya Roy",
+            "username": "ananya_boutique",
+            "gmail": "ananya.roy@gmail.com",
+            "password": "Password123!",
+            "shop_id": "ananya_boutique",
+            "language": "bn",
+            "grant_gmail_permission": True,
+            "accept_terms": True,
+        },
+    )
+    assert reg.status_code == 200
+
+    home_bn = client.get("/")
+    assert home_bn.status_code == 200
+    assert 'let currentLang = "bn"' in home_bn.text
+    assert "সাইন আউট".encode("unicode_escape").decode("ascii") in home_bn.text
+
+    # Credit & supplier API responses are localized in Bengali
+    cred_bn = client.post(
+        "/api/credit/check",
+        json={"customer_name": "Ramesh", "amount_inr": 2500, "use_memory": True},
+    )
+    assert cred_bn.status_code == 200
+    assert any(0x0980 <= ord(ch) <= 0x09FF for ch in cred_bn.json()["evaluation"]["decision"])
+
+    sup_bn = client.post(
+        "/api/supplier/check",
+        json={
+            "supplier_name": "Metro Traders",
+            "item_name": "Silk",
+            "quantity": "4 rolls",
+            "delivery_day": "Tuesday",
+            "use_memory": True,
+        },
+    )
+    assert sup_bn.status_code == 200
+    assert any(0x0980 <= ord(ch) <= 0x09FF for ch in sup_bn.json()["evaluation"]["status"])
+
+    # Switch language to Hindi (hi)
+    sw = client.post("/api/auth/language", json={"language": "hi"})
+    assert sw.status_code == 200
+    assert sw.json()["user"]["language"] == "hi"
+
+    home_hi = client.get("/")
+    assert home_hi.status_code == 200
+    assert 'let currentLang = "hi"' in home_hi.text
+
+    cred_hi = client.post(
+        "/api/credit/check",
+        json={"customer_name": "Ramesh", "amount_inr": 2500, "use_memory": True},
+    )
+    assert cred_hi.status_code == 200
+    assert any(0x0900 <= ord(ch) <= 0x097F for ch in cred_hi.json()["evaluation"]["decision"])
+
+    sup_hi = client.post(
+        "/api/supplier/check",
+        json={
+            "supplier_name": "Metro Traders",
+            "item_name": "Silk",
+            "quantity": "4 rolls",
+            "delivery_day": "Tuesday",
+            "use_memory": True,
+        },
+    )
+    assert sup_hi.status_code == 200
+    assert any(0x0900 <= ord(ch) <= 0x097F for ch in sup_hi.json()["evaluation"]["status"])
+
+
 @pytest.mark.skipif(
     not os.getenv("GENIFFY_API_KEY"),
     reason="GENIFFY_API_KEY not set; skipping live Geniffy round-trip test.",

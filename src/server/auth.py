@@ -78,7 +78,9 @@ TERMS_AND_CONDITIONS = {
 }
 
 GMAIL_RE = re.compile(r"^[a-zA-Z0-9._%+-]+@gmail\.com$", re.IGNORECASE)
+USERNAME_RE = re.compile(r"^[a-z0-9_.-]{3,30}$")
 SHOP_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{2,40}$")
+SUPPORTED_LANGUAGES = ("en", "bn", "hi")
 
 
 def _utc_now() -> datetime:
@@ -104,6 +106,7 @@ def init_db() -> None:
             CREATE TABLE IF NOT EXISTS users (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 full_name TEXT NOT NULL,
+                username TEXT,
                 gmail TEXT NOT NULL UNIQUE,
                 password_hash TEXT NOT NULL,
                 shop_id TEXT NOT NULL,
@@ -114,6 +117,7 @@ def init_db() -> None:
                 terms_accepted INTEGER NOT NULL DEFAULT 0,
                 terms_version TEXT,
                 terms_accepted_at TEXT,
+                language TEXT NOT NULL DEFAULT 'en',
                 created_at TEXT NOT NULL
             );
 
@@ -129,6 +133,13 @@ def init_db() -> None:
             );
             """
         )
+        cols = {r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
+        if "username" not in cols:
+            conn.execute("ALTER TABLE users ADD COLUMN username TEXT")
+            conn.execute("UPDATE users SET username = 'user_' || id WHERE username IS NULL")
+        if "language" not in cols:
+            conn.execute("ALTER TABLE users ADD COLUMN language TEXT NOT NULL DEFAULT 'en'")
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users(username)")
 
 
 def hash_password(password: str, salt: Optional[bytes] = None) -> str:
@@ -155,6 +166,46 @@ def validate_gmail(gmail: str) -> str:
     return clean
 
 
+def validate_username(username: str) -> str:
+    clean = username.strip().lstrip("@").lower()
+    if not USERNAME_RE.fullmatch(clean):
+        raise ValueError("Username must be 3–30 characters (lowercase letters, numbers, _, ., -).")
+    return clean
+
+
+def validate_language(language: Optional[str]) -> str:
+    clean = (language or "en").strip().lower()
+    if clean not in SUPPORTED_LANGUAGES:
+        raise ValueError("Language must be 'en' (English), 'bn' (Bengali), or 'hi' (Hindi).")
+    return clean
+
+
+def is_username_available(username: str) -> dict[str, Any]:
+    init_db()
+    try:
+        clean = validate_username(username)
+    except ValueError as exc:
+        return {"available": False, "valid": False, "username": username, "reason": str(exc)}
+    with _connect() as conn:
+        exists = conn.execute("SELECT id FROM users WHERE username = ?", (clean,)).fetchone()
+    if exists:
+        return {"available": False, "valid": True, "username": clean, "reason": f"Username '{clean}' is already taken."}
+    return {"available": True, "valid": True, "username": clean, "reason": f"Username '{clean}' is available."}
+
+
+def _generate_unique_username(conn: sqlite3.Connection, clean_gmail: str) -> str:
+    base = re.sub(r"[^a-z0-9_.-]+", "_", clean_gmail.split("@", 1)[0].lower()).strip("_.-") or "user"
+    base = base[:24]
+    if len(base) < 3:
+        base = (base + "usr")[:3]
+    candidate = base
+    suffix = 1
+    while conn.execute("SELECT id FROM users WHERE username = ?", (candidate,)).fetchone():
+        candidate = f"{base[:24]}_{suffix}"
+        suffix += 1
+    return candidate
+
+
 def _derive_shop_id(gmail: str, requested_shop_id: Optional[str]) -> str:
     if requested_shop_id and requested_shop_id.strip():
         clean_shop = requested_shop_id.strip().lower()
@@ -173,9 +224,14 @@ def register_user(
     shop_id: Optional[str],
     grant_gmail_permission: bool,
     accept_terms: bool,
+    username: Optional[str] = None,
+    language: str = "en",
 ) -> dict[str, Any]:
     init_db()
     clean_gmail = validate_gmail(gmail)
+    clean_lang = validate_language(language)
+    clean_username = validate_username(username) if (username and username.strip()) else None
+
     if len(password) < 8:
         raise ValueError("Password must be at least 8 characters long.")
     if not grant_gmail_permission:
@@ -191,6 +247,13 @@ def register_user(
         existing = conn.execute("SELECT id FROM users WHERE gmail = ?", (clean_gmail,)).fetchone()
         if existing:
             raise ValueError("An account with this Gmail already exists. Please sign in.")
+
+        if clean_username:
+            taken = conn.execute("SELECT id FROM users WHERE username = ?", (clean_username,)).fetchone()
+            if taken:
+                raise ValueError(f"Username '{clean_username}' is already taken. Please choose another.")
+        else:
+            clean_username = _generate_unique_username(conn, clean_gmail)
 
         shop_owner = conn.execute(
             "SELECT id FROM users WHERE shop_id = ? AND role = 'owner' LIMIT 1",
@@ -209,13 +272,14 @@ def register_user(
         cur = conn.execute(
             """
             INSERT INTO users (
-                full_name, gmail, password_hash, shop_id, role, permission_status,
+                full_name, username, gmail, password_hash, shop_id, role, permission_status,
                 gmail_permission_granted, gmail_permission_at,
-                terms_accepted, terms_version, terms_accepted_at, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, 1, ?, ?, ?)
+                terms_accepted, terms_version, terms_accepted_at, language, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, 1, ?, ?, ?, ?)
             """,
             (
                 full_name.strip(),
+                clean_username,
                 clean_gmail,
                 pw_hash,
                 target_shop,
@@ -224,6 +288,7 @@ def register_user(
                 now,
                 TERMS_VERSION,
                 now,
+                clean_lang,
                 now,
             ),
         )
@@ -235,13 +300,27 @@ def register_user(
 
 def authenticate_user(gmail: str, password: str) -> dict[str, Any]:
     init_db()
-    clean_gmail = validate_gmail(gmail)
+    ident = gmail.strip().lstrip("@").lower()
     with _connect() as conn:
-        row = conn.execute("SELECT * FROM users WHERE gmail = ?", (clean_gmail,)).fetchone()
+        if "@" in gmail:
+            clean_gmail = validate_gmail(gmail)
+            row = conn.execute("SELECT * FROM users WHERE gmail = ?", (clean_gmail,)).fetchone()
+        else:
+            row = conn.execute("SELECT * FROM users WHERE username = ?", (ident,)).fetchone()
     if row is None or not verify_password(password, row["password_hash"]):
-        raise ValueError("Invalid Gmail or password.")
+        raise ValueError("Invalid Gmail/username or password.")
     if not row["terms_accepted"] or not row["gmail_permission_granted"]:
         raise ValueError("Account requires Gmail permission and Terms acceptance.")
+    return _public_user(row)
+
+
+def update_user_language(user_id: int, language: str) -> dict[str, Any]:
+    init_db()
+    clean_lang = validate_language(language)
+    with _connect() as conn:
+        conn.execute("UPDATE users SET language = ? WHERE id = ?", (clean_lang, user_id))
+        row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+    sync_users_to_excel()
     return _public_user(row)
 
 
@@ -332,8 +411,8 @@ def list_shop_users(shop_id: str) -> list[dict[str, Any]]:
     with _connect() as conn:
         rows = conn.execute(
             """
-            SELECT id, full_name, gmail, shop_id, role, permission_status,
-                   gmail_permission_granted, terms_accepted, terms_version, created_at
+            SELECT id, full_name, username, gmail, shop_id, role, permission_status,
+                   gmail_permission_granted, terms_accepted, terms_version, language, created_at
             FROM users
             WHERE shop_id = ?
             ORDER BY CASE WHEN role = 'owner' THEN 0 ELSE 1 END, created_at ASC
@@ -389,8 +468,8 @@ def build_users_excel_bytes(shop_id: Optional[str] = None) -> bytes:
         if shop_id:
             rows = conn.execute(
                 """
-                SELECT id, full_name, gmail, shop_id, role, permission_status,
-                       gmail_permission_granted, terms_accepted, terms_version, created_at
+                SELECT id, full_name, username, gmail, shop_id, role, permission_status,
+                       gmail_permission_granted, terms_accepted, terms_version, language, created_at
                 FROM users
                 WHERE shop_id = ?
                 ORDER BY id ASC
@@ -400,8 +479,8 @@ def build_users_excel_bytes(shop_id: Optional[str] = None) -> bytes:
         else:
             rows = conn.execute(
                 """
-                SELECT id, full_name, gmail, shop_id, role, permission_status,
-                       gmail_permission_granted, terms_accepted, terms_version, created_at
+                SELECT id, full_name, username, gmail, shop_id, role, permission_status,
+                       gmail_permission_granted, terms_accepted, terms_version, language, created_at
                 FROM users
                 ORDER BY id ASC
                 """
@@ -415,6 +494,8 @@ def build_users_excel_bytes(shop_id: Optional[str] = None) -> bytes:
         "ID",
         "Full Name",
         "Gmail",
+        "Username",
+        "Language",
         "Shop ID",
         "Role",
         "Permission Status",
@@ -437,6 +518,8 @@ def build_users_excel_bytes(shop_id: Optional[str] = None) -> bytes:
                 r["id"],
                 r["full_name"],
                 r["gmail"],
+                r["username"] or "",
+                r["language"] or "en",
                 r["shop_id"],
                 r["role"],
                 r["permission_status"],
@@ -498,9 +581,11 @@ def get_lan_urls(port: int = 8000, scheme: str = "http") -> list[str]:
 
 
 def _public_user(row: sqlite3.Row) -> dict[str, Any]:
+    keys = row.keys()
     return {
         "id": row["id"],
         "full_name": row["full_name"],
+        "username": row["username"] if "username" in keys else None,
         "gmail": row["gmail"],
         "shop_id": row["shop_id"],
         "role": row["role"],
@@ -508,5 +593,6 @@ def _public_user(row: sqlite3.Row) -> dict[str, Any]:
         "gmail_permission_granted": bool(row["gmail_permission_granted"]),
         "terms_accepted": bool(row["terms_accepted"]),
         "terms_version": row["terms_version"],
+        "language": row["language"] if "language" in keys and row["language"] else "en",
         "created_at": row["created_at"],
     }
